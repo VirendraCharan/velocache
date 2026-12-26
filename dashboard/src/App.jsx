@@ -51,7 +51,7 @@ export default function App() {
                     <div className="brand-mark">VC</div>
                     <div>
                         <p className="eyebrow">Operations console</p>
-                        <h1>VeloCache AI</h1>
+                        <h1>VeloCache</h1>
                     </div>
                     <form
                         className="ops-form"
@@ -91,7 +91,7 @@ export default function App() {
                             <div className="header-brand">
                                 <div className="brand-mark">VC</div>
                                 <div className="brand-copy">
-                                    <h1>VeloCache AI</h1>
+                                    <h1>VeloCache</h1>
                                     <p>Predictive Caching Middleware</p>
                                 </div>
                                 <div className="live-status"><span className="live-dot" /> LIVE</div>

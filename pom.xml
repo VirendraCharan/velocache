@@ -9,10 +9,10 @@
 		<relativePath/> <!-- lookup parent from repository -->
 	</parent>
 	<groupId>com.velocache</groupId>
-	<artifactId>middleware</artifactId>
+	<artifactId>velocache</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
-	<name/>
-	<description/>
+	<name>VeloCache</name>
+	<description>Predictive caching middleware with tenant-scoped caching and traffic forecasting.</description>
 	<url/>
 	<licenses>
 		<license/>

@@ -1,4 +1,4 @@
-spring.application.name=middleware
+spring.application.name=velocache
 server.port=8080
 spring.datasource.url=jdbc:mysql://localhost:3306/velocache_db
 spring.datasource.username=your_mysql_username
