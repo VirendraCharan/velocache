@@ -368,7 +368,7 @@ def write_csv(path, runs):
 
 def write_summary(path, benchmark):
     lines = [
-        "VeloCache AI benchmark summary",
+        "VeloCache benchmark summary",
         "Generated: " + benchmark["generatedAt"],
         "Evidence directory: " + benchmark["evidenceDirectory"],
         "",

@@ -1,4 +1,4 @@
-# VeloCache AI
+# VeloCache
 
 A predictive caching middleware built with Spring Boot, Redis, MySQL and a Python/scikit-learn forecasting worker, with a React dashboard.
 
@@ -8,7 +8,7 @@ A predictive caching middleware built with Spring Boot, Redis, MySQL and a Pytho
 
 When a website suddenly gets a burst of visitors, the first request for each popular item has to go all the way to the slow database. Normal caching only fills the cache *after* someone has already waited. During a real surge, those slow first requests pile up and can use up the database's connections.
 
-VeloCache AI sits in front of the application and counts traffic per tenant in Redis. A small Python forecaster looks for a repeating busy period, and a scheduled job fills the cache shortly before the next one arrives, so the first visitors in a burst find their answer already waiting.
+VeloCache sits in front of the application and counts traffic per tenant in Redis. A small Python forecaster looks for a repeating busy period, and a scheduled job fills the cache shortly before the next one arrives, so the first visitors in a burst find their answer already waiting.
 
 ## Architecture
 

@@ -14,7 +14,7 @@ public class TrafficController {
 
     @GetMapping("/api/health")
     public String healthCheck() {
-        return "VeloCache AI is running";
+        return "VeloCache is running";
     }
     @Autowired
     private TrafficLogRepository trafficLogRepository;
