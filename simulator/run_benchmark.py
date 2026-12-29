@@ -178,54 +178,30 @@ def verify_warming(base_url, ops_key, enabled):
         raise RuntimeError("warming state verification failed")
 
 
-def reset_cache_state(repo_root, tenant_ids):
+def reset_cache_state(repo_root, tenant_ids, endpoint="/api/data"):
     started = utc_now()
     deleted = 0
-    for tenant_id in tenant_ids:
-        pattern = "velocache:*:" + tenant_id + ":*"
-        keys = run_command(
-            [
-                "docker",
-                "compose",
-                "exec",
-                "-T",
-                "redis",
-                "redis-cli",
-                "--scan",
-                "--pattern",
-                pattern,
-            ],
+    for tenant in tenant_ids:
+        # Only the exact routes and cache entries used by this benchmark.
+        if not tenant or ":" in tenant or ":" in endpoint:
+            raise ValueError("Ambiguous raw cache key")
+        keys = {"velocache:cache:" + tenant + ":" + key for key in (endpoint, "/api/data")}
+        for route in ("/api/data", "/api/track"):
+            keys.add("velocache:ratelimit:" + tenant + ":" + route)
+            keys.add("velocache:traffic-v2:" + tenant.encode().hex() + ":" + route.encode().hex())
+        result = run_command(
+            ["docker", "compose", "exec", "-T", "redis", "redis-cli", "DEL", *sorted(keys)],
             repo_root,
         )
-        if keys is None:
-            raise RuntimeError("could not scan benchmark Redis keys")
-        for key in [item for item in keys.splitlines() if item]:
-            if run_command(
-                [
-                    "docker",
-                    "compose",
-                    "exec",
-                    "-T",
-                    "redis",
-                    "redis-cli",
-                    "DEL",
-                    key,
-                ],
-                repo_root,
-            ) != "1":
-                raise RuntimeError("could not delete benchmark Redis key")
-            deleted += 1
+        if result is None or not result.isdecimal():
+            raise RuntimeError("could not delete benchmark Redis keys")
+        deleted += int(result)
     return {
         "startedAtUtc": started,
         "completedAtUtc": utc_now(),
-        "method": "per-tenant Redis key scan and DEL",
-        "pattern": "velocache:*:<benchmark-tenant>:*",
+        "method": "exact per-tenant benchmark keys",
         "deletedKeys": deleted,
         "globalFlushDb": False,
-        "note": (
-            "No FLUSHDB is used. A global FLUSHDB would also clear Redis "
-            "traffic, forecast, rate-limit, and non-cache state."
-        ),
     }
 
 
@@ -440,7 +416,7 @@ def main():
                 tenant_ids = build_tenants(
                     stamp, configuration, repeat, args.tenants_per_run
                 )
-                reset = reset_cache_state(repo_root, tenant_ids)
+                reset = reset_cache_state(repo_root, tenant_ids, args.endpoint)
                 warming_enabled = configuration == "predictive-warming"
                 configure_warming(args.base_url, ops_key, warming_enabled)
                 if args.warmup:
@@ -602,7 +578,7 @@ def main():
         "summary": summary,
         "resetPolicy": (
             "Each run uses dedicated benchmark tenants and deletes only "
-            "their velocache:*:<tenant>:* Redis keys before measurement. "
+            "their exact benchmark Redis keys before measurement. "
             "No global FLUSHDB is used."
         ),
         "redisOutageRecoveryEvents": (

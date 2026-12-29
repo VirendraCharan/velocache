@@ -24,6 +24,9 @@ public class DashboardService {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @org.springframework.beans.factory.annotation.Value("${velocache.forecast-directory:forecaster/v2}")
+    private File forecastDirectory;
+
     private long readCounter(String name, String tenant) {
         Counter counter = meterRegistry.find(name).tag("tenant", tenant).counter();
         return counter == null ? 0 : (long) counter.count();
@@ -63,13 +66,14 @@ public class DashboardService {
     }
 
     private ForecastData readForecast(String tenantId, String endpoint) {
-        String fileName = tenantId + "__" + endpoint.replace("/", "~") + "-forecast.json";
-        File file = new File("forecaster", fileName);
-        if (!file.exists()) {
-            return null;
-        }
         try {
-            return objectMapper.readValue(file, ForecastData.class);
+            var expected = new ForecastFileIdentity(tenantId, endpoint);
+            File file = new File(forecastDirectory, expected.forecastName());
+            if (!file.isFile() || !file.getCanonicalFile().getName().equals(expected.forecastName())) {
+                return null;
+            }
+            ForecastData data = objectMapper.readValue(file, ForecastData.class);
+            return expected.equals(ForecastFileIdentity.from(data)) ? data : null;
         } catch (Exception e) {
             return null;
         }

@@ -19,24 +19,22 @@ SIMULATOR_SPEC.loader.exec_module(simulator)
 
 
 class BenchmarkTests(unittest.TestCase):
-    def test_reset_deletes_only_each_tenant_pattern(self):
-        commands = []
-
-        def fake_command(command, repo_root):
-            commands.append(command)
-            return "benchmark-key" if "--scan" in command else "1"
-
-        with patch.object(benchmark, "run_command", side_effect=fake_command):
-            reset = benchmark.reset_cache_state("repo", ["tenant-a", "tenant-b"])
-
+    def test_reset_deletes_only_exact_tenant_keys(self):
+        tenants = ["A*", "a*"]
+        with patch.object(benchmark, "run_command", return_value="3") as run:
+            reset = benchmark.reset_cache_state("repo", tenants)
         self.assertFalse(reset["globalFlushDb"])
-        self.assertEqual(
-            4,
-            len(commands),
-        )
-        self.assertTrue(
-            all("FLUSHDB" not in command for command in commands)
-        )
+        self.assertEqual(6, reset["deletedKeys"])
+        self.assertEqual(2, run.call_count)
+        for tenant, call in zip(tenants, run.call_args_list):
+            command = call.args[0]
+            self.assertNotIn("FLUSHDB", command)
+            self.assertNotIn("--scan", command)
+            expected = {"velocache:cache:" + tenant + ":/api/data"}
+            for route in ("/api/data", "/api/track"):
+                expected.add("velocache:ratelimit:" + tenant + ":" + route)
+                expected.add(f"velocache:traffic-v2:{tenant.encode().hex()}:{route.encode().hex()}")
+            self.assertEqual(expected, set(command[command.index("DEL") + 1:]))
 
     def test_warming_state_response_is_verified(self):
         response = type(
