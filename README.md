@@ -100,8 +100,21 @@ Across the three predictive-warming runs, 5 warming events were observed. These 
 
 Java 21 integration tests use disposable PostgreSQL and Redis Testcontainers. Docker must be available. For Python use an isolated environment with `requests` and the packages in `forecaster/requirements.txt`.
 
+Run the Java tests on Windows with PowerShell
+
 ```powershell
 .\mvnw.cmd clean test
+```
+
+On Linux, use the shell wrapper
+
+```sh
+sh ./mvnw clean test
+```
+
+Run both Python suites on either platform
+
+```sh
 python -m unittest discover -s simulator -p "test*.py" -v
 python -m unittest discover -s forecaster -p "test*.py" -v
 ```

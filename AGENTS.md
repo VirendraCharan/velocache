@@ -29,5 +29,7 @@
 - Avoid unsupported claims about performance, scalability, or production readiness.
 
 ## Verified test commands
-- Java: `./mvnw.cmd test` (Windows: `.\mvnw.cmd test`)
-- Python: `python -m unittest discover -s simulator -p 'test\*.py' -v`
+- Java (Windows): `.\mvnw.cmd clean test`
+- Java (Linux): `sh ./mvnw clean test`
+- Simulator: `python -m unittest discover -s simulator -p "test*.py" -v`
+- Forecaster: `python -m unittest discover -s forecaster -p "test*.py" -v`
