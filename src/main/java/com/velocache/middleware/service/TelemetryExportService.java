@@ -1,43 +1,45 @@
 package com.velocache.middleware.service;
 
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.io.File;
-import java.io.FileWriter;
 import java.io.IOException;
-import java.util.Map;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 
 @Service
 public class TelemetryExportService {
+    private final TenantTrafficService trafficService;
+    private final Path directory;
 
-    @Autowired
-    private TenantTrafficService trafficService;
+    public TelemetryExportService(TenantTrafficService trafficService,
+            @Value("${velocache.forecast-directory:forecaster/v2}") Path directory) {
+        this.trafficService = trafficService;
+        this.directory = directory;
+    }
 
-    public void exportToCsv(String tenantId, String endpoint, String filePath) {
-        Map<Integer, Integer> counts = trafficService.getCountsByMinute(tenantId, endpoint);
-        String tempPath = filePath + ".tmp";
+    private static String quote(String value) {
+        return "\"" + value.replace("\"", "\"\"") + "\"";
+    }
 
-        try (FileWriter writer = new FileWriter(tempPath)) {
-            writer.write("minute,request_count\n");
-            for (Map.Entry<Integer, Integer> entry : counts.entrySet()) {
-                writer.write(entry.getKey() + "," + entry.getValue() + "\n");
+    public void exportToCsv(ForecastFileIdentity identity) throws IOException {
+        var counts = trafficService.getCountsByMinute(identity.tenant(), identity.endpoint());
+        Files.createDirectories(directory);
+        Path target = directory.resolve(identity.digest() + "-export.csv");
+        Path temp = Files.createTempFile(directory, "export-", ".tmp");
+        try {
+            try (var writer = Files.newBufferedWriter(temp)) {
+                writer.write("v2," + quote(identity.tenant()) + "," + quote(identity.endpoint()) + "\n");
+                writer.write("minute,request_count\n");
+                for (var entry : counts.entrySet()) {
+                    writer.write(entry.getKey() + "," + entry.getValue() + "\n");
+                }
             }
-        } catch (IOException e) {
-            System.err.println("Failed to write telemetry export: " + e.getMessage());
-            return;
-        }
-
-        File tempFile = new File(tempPath);
-        File finalFile = new File(filePath);
-
-        if (finalFile.exists()) {
-            finalFile.delete();
-        }
-
-        boolean renamed = tempFile.renameTo(finalFile);
-        if (!renamed) {
-            System.err.println("Failed to rename temp export file: " + tempPath);
+            // Fail closed if atomic replacement is unavailable. Keep the previous export.
+            Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temp);
         }
     }
 }

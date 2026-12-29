@@ -3,7 +3,7 @@ package com.velocache.middleware;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /**
@@ -14,8 +14,8 @@ import org.testcontainers.utility.DockerImageName;
  */
 abstract class TestcontainersIntegrationSupport {
 
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>(
-            DockerImageName.parse("mysql:8.4"))
+    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(
+            DockerImageName.parse("postgres:17"))
             .withDatabaseName("velocache_test")
             .withUsername("velocache_test")
             .withPassword("velocache_test");
@@ -25,11 +25,11 @@ abstract class TestcontainersIntegrationSupport {
             .withExposedPorts(6379);
 
     static {
-        MYSQL.start();
+        POSTGRES.start();
         try {
             REDIS.start();
         } catch (RuntimeException exception) {
-            MYSQL.stop();
+            POSTGRES.stop();
             throw exception;
         }
 
@@ -37,22 +37,31 @@ abstract class TestcontainersIntegrationSupport {
             try {
                 REDIS.stop();
             } finally {
-                MYSQL.stop();
+                POSTGRES.stop();
             }
         }, "velocache-testcontainers-shutdown"));
     }
 
+    @org.junit.jupiter.api.io.TempDir
+    static java.nio.file.Path forecastDirectory;
+
     @DynamicPropertySource
     static void registerContainerProperties(DynamicPropertyRegistry registry) {
-        if (!MYSQL.isRunning() || !REDIS.isRunning()) {
-            throw new IllegalStateException("Disposable MySQL and Redis test containers must be running");
+        if (!POSTGRES.isRunning() || !REDIS.isRunning()) {
+            throw new IllegalStateException("Disposable PostgreSQL and Redis test containers must be running");
         }
 
-        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
-        registry.add("spring.datasource.username", MYSQL::getUsername);
-        registry.add("spring.datasource.password", MYSQL::getPassword);
+        registry.add("velocache.forecast-directory", () -> forecastDirectory.toString());
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.flyway.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.flyway.user", POSTGRES::getUsername);
+        registry.add("spring.flyway.password", POSTGRES::getPassword);
+        registry.add("spring.flyway.enabled", () -> true);
+        registry.add("spring.flyway.locations", () -> "classpath:db/migration");
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
-        registry.add("spring.jpa.hibernate.ddl-auto", () -> "create-drop");
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
     }
 }

@@ -42,6 +42,7 @@ forecaster/test_data.csv
 forecaster/*-export.csv
 forecaster/*-forecast.json
 forecaster/*.tmp
+forecaster/v2/
 
 __pycache__/
 simulator/results/

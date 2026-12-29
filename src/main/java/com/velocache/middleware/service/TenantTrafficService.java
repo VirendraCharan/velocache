@@ -37,7 +37,7 @@ public class TenantTrafficService {
     private RedisTemplate<String, Object> redisTemplate;
 
     public void recordRequest(String tenantId, String endpoint) {
-        String key = "velocache:traffic:" + tenantId + ":" + endpoint;
+        String key = TelemetryKey.encode(tenantId, endpoint);
         long now = System.currentTimeMillis();
 
         try {
@@ -49,7 +49,7 @@ public class TenantTrafficService {
     }
 
     public Set<ZSetOperations.TypedTuple<Object>> getRecentEntries(String tenantId, String endpoint) {
-        String key = "velocache:traffic:" + tenantId + ":" + endpoint;
+        String key = TelemetryKey.encode(tenantId, endpoint);
         return redisTemplate.opsForZSet().rangeWithScores(key, 0, -1);
     }
 
@@ -71,7 +71,7 @@ public class TenantTrafficService {
     public Set<String> getAllTrafficKeys() {
         Set<String> keys = new HashSet<>();
         ScanOptions options = ScanOptions.scanOptions()
-                .match("velocache:traffic:*")
+                .match(TelemetryKey.PATTERN)
                 .count(100)
                 .build();
 

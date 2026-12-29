@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import com.velocache.middleware.service.TelemetryKey;
 import java.util.Set;
 
 @Component
@@ -22,16 +23,15 @@ public class TelemetryExportScheduler {
     public void checkIn() {
         Set<String> keys = trafficService.getAllTrafficKeys();
 
+        int exported = 0;
         for (String key : keys) {
-            String[] parts = key.split(":", 4);
-            String tenantId = parts[2];
-            String endpoint = parts[3];
-
-            String safeEndpoint = endpoint.replace("/", "~");
-            String fileName = tenantId + "__" + safeEndpoint + "-export.csv";
-            exportService.exportToCsv(tenantId, endpoint, "forecaster/" + fileName);
+            try {
+                exportService.exportToCsv(TelemetryKey.parse(key));
+                exported++;
+            } catch (Exception e) {
+                logger.warn("Skipping telemetry export ({})", e.getClass().getSimpleName());
+            }
         }
-
-        logger.info("Exported telemetry for {} tenant/endpoint pairs", keys.size());
+        logger.info("Exported telemetry for {} tenant/endpoint pairs", exported);
     }
 }

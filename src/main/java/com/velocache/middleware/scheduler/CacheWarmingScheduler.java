@@ -13,6 +13,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import com.velocache.middleware.service.OriginService;
 import org.springframework.beans.factory.annotation.Value;
 
+import com.velocache.middleware.service.ForecastFileIdentity;
 import java.io.File;
 import java.time.LocalDateTime;
 import java.util.Map;
@@ -29,6 +30,8 @@ public class CacheWarmingScheduler {
     @Autowired
     private StringRedisTemplate stringRedisTemplate;
     private static final Logger logger = LoggerFactory.getLogger(CacheWarmingScheduler.class);
+    @Value("${velocache.forecast-directory:forecaster/v2}")
+    private File forecastDirectory;
     private static final int WARM_LEAD_SECONDS = 60;
     private static final int STALE_MINUTES = 15;
     private static final String CACHEABLE_ENDPOINT = "/api/data";
@@ -54,8 +57,7 @@ public class CacheWarmingScheduler {
         warmedForecasts.entrySet().removeIf(entry -> entry.getValue().isBefore(cleanupBefore));
         logger.info("checking forecast...");
 
-        File folder = new File("forecaster");
-        File[] files = folder.listFiles((dir, name ) -> name.endsWith("-forecast.json"));
+        File[] files = forecastDirectory.listFiles((dir, name) -> name.matches("[0-9a-f]{64}-forecast[.]json"));
         if (files == null) {
             return;
         }
@@ -64,6 +66,9 @@ public class CacheWarmingScheduler {
             String warmMapKey = null;
             try {
                 ForecastData forecast = objectMapper.readValue(file, ForecastData.class);
+                if (!ForecastFileIdentity.from(forecast).forecastName().equals(file.getName())) {
+                    continue;
+                }
                 logger.info("Read forecast: tenant={} endpoint={} spike={} confidence={}",
                         forecast.getTenantId(), forecast.getEndpoint(),
                         forecast.getPredictedSpikeAt(), forecast.getConfidence());
@@ -97,7 +102,7 @@ public class CacheWarmingScheduler {
                 if (warmMapKey != null) {
                     warmedForecasts.remove(warmMapKey);
                 }
-                logger.warn("Could not read {}: {}", file.getName(), e.getMessage());
+                logger.warn("Could not read {}: {}", file.getName(), e.getClass().getSimpleName());
             }
         }
     }

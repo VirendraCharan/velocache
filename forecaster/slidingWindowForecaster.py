@@ -1,7 +1,11 @@
 import pandas as pd
 import numpy as np
 import os
-import glob
+import csv
+import hashlib
+import re
+import tempfile
+from pathlib import Path
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 from sklearn.linear_model import LinearRegression
@@ -44,11 +48,26 @@ def find_next_rush(df):
     interval = rush_starts[-1] - rush_starts[-2]
     return int(rush_starts[-1] + interval)
 
-def run_forecast(csv_path, endpoint_name, tenant_id=None, output_path=None):
-    if output_path is None:
-        output_path = os.path.join(SCRIPT_DIR, "forecast_output.json")
+def identity_digest(tenant, endpoint):
+    digest = hashlib.sha256()
+    for value in (tenant, endpoint):
+        data = value.encode("utf-8")
+        digest.update(len(data).to_bytes(4, "big"))
+        digest.update(data)
+    return digest.hexdigest()
 
-    df = pd.read_csv(csv_path)
+
+def run_forecast(csv_path):
+    with csv_path.open(encoding="utf-8", newline="") as source:
+        version, tenant_id, endpoint_name = next(csv.reader(source, strict=True))
+        if version != "v2" or not tenant_id.strip() or not endpoint_name:
+            raise ValueError("Invalid identity metadata")
+        digest = identity_digest(tenant_id, endpoint_name)
+        if csv_path.name != digest + "-export.csv":
+            raise ValueError("Export identity mismatch")
+        df = pd.read_csv(source)
+        if list(df.columns) != ["minute", "request_count"]:
+            raise ValueError("Unexpected export header")
 
     if len(df) < 5:
         result = {
@@ -88,22 +107,28 @@ def run_forecast(csv_path, endpoint_name, tenant_id=None, output_path=None):
             "generated_at": datetime.now().isoformat()
         }
 
-    with open(output_path, "w") as f:
-        json.dump(result, f, indent=2)
-
+    output = csv_path.with_name(digest + "-forecast.json")
+    with tempfile.NamedTemporaryFile(dir=csv_path.parent, suffix=".tmp", mode="w",
+                                    encoding="utf-8", delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            json.dump(result, stream, indent=2, allow_nan=False)
+            stream.close()
+            os.replace(temp, output)
+        finally:
+            temp.unlink(missing_ok=True)
     return result
 
-def run_all_exports():
-    pattern = os.path.join(SCRIPT_DIR, "*__*-export.csv")
-    for csv_path in glob.glob(pattern):
-        file_name = os.path.basename(csv_path)
-        base = file_name[:-len("-export.csv")]
-        tenant_id, safe_endpoint = base.split("__", 1)
-        endpoint = safe_endpoint.replace("~", "/")
 
-        output_path = os.path.join(SCRIPT_DIR, base + "-forecast.json")
-        result = run_forecast(csv_path, endpoint, tenant_id, output_path)
-        print(tenant_id, endpoint, result["confidence"], result["predicted_spike_at"])
+def run_all_exports():
+    for path in (Path(SCRIPT_DIR) / "v2").glob("*-export.csv"):
+        if not re.fullmatch(r"[0-9a-f]{64}-export\.csv", path.name) or path.is_symlink():
+            continue
+        try:
+            run_forecast(path)
+        except Exception as error:
+            print("Skipping export", path.name, type(error).__name__)
+
 
 if __name__ == "__main__":
     run_all_exports()
