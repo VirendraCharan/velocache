@@ -1,0 +1,5 @@
+**
+!Dockerfile
+!requirements.txt
+!slidingWindowForecaster.py
+!run_forecaster_loop.py

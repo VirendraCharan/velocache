@@ -34,12 +34,12 @@ public class CacheAsideService {
     public String getOrLoad(String tenantId, String endpoint, boolean bypassCache) {
         if (bypassCache) {
             trafficService.recordCacheMiss(tenantId);
-            return originService.fetch(tenantId, endpoint);
+            return originService.fetch(tenantId, endpoint, OriginSource.REQUEST_BYPASS);
         }
 
         if (demoOutageService.isOutage(tenantId)) {
             trafficService.recordCacheMiss(tenantId);
-            return originService.fetch(tenantId, endpoint);
+            return originService.fetch(tenantId, endpoint, OriginSource.REQUEST_OUTAGE);
         }
 
         String key = cacheKeyBuilder.build(tenantId, endpoint);
@@ -65,7 +65,7 @@ public class CacheAsideService {
                 return secondRead;
             }
 
-            String value = originService.fetch(tenantId, endpoint);
+            String value = originService.fetch(tenantId, endpoint, OriginSource.REQUEST_CACHE_ASIDE);
             try {
                 stringRedisTemplate.opsForValue().set(key, value, cacheKeyBuilder.shelfLife());
             } catch (RuntimeException exception) {

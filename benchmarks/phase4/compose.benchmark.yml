@@ -1,0 +1,114 @@
+name: ${VC_PROJECT:?}
+x-common: &common
+  restart: "no"
+  pull_policy: never
+  labels:
+    vc4.attempt: ${VC_PROJECT:?}
+  networks: [isolated]
+
+services:
+  postgres:
+    <<: *common
+    image: ${VC_POSTGRES:?}
+    cpus: 1.0
+    mem_limit: 512m
+    environment:
+      POSTGRES_DB: vc4
+      POSTGRES_USER: vc4
+      POSTGRES_PASSWORD: ${VC_DB:?}
+    volumes: ["pg:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "vc4", "-d", "vc4"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    <<: *common
+    image: ${VC_REDIS:?}
+    cpus: 0.5
+    mem_limit: 256m
+    volumes: ["rd:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  app:
+    <<: *common
+    image: ${VC_APP:?}
+    cpus: 2.0
+    mem_limit: 1536m
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    environment:
+      TZ: UTC
+      JAVA_TOOL_OPTIONS: "-Xms512m -Xmx768m -Duser.timezone=UTC"
+      SPRING_PROFILES_ACTIVE: dev
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/vc4
+      SPRING_DATASOURCE_USERNAME: vc4
+      SPRING_DATASOURCE_PASSWORD: ${VC_DB:?}
+      SPRING_DATA_REDIS_HOST: redis
+      VELOCACHE_OPS_KEY: ${VC_OPS:?}
+      VELOCACHE_JWT_SECRET: ${VC_JWT:?}
+      VELOCACHE_DEV_TOKEN_SECRET: ${VC_DEV:?}
+      VELOCACHE_DEMO_RHYTHM_ENABLED: "false"
+      VELOCACHE_DEMO_TENANTS: ""
+      VELOCACHE_CACHE_SHELF_LIFE_SECONDS: "120"
+      VELOCACHE_WARMING_ENABLED: ${VC_WARM:?}
+      VELOCACHE_BENCHMARK_ENABLED: "true"
+      VELOCACHE_BENCHMARK_TENANTS: ${VC_TENANTS:?}
+      VELOCACHE_FORECAST_DIRECTORY: /app/forecaster/v2
+    volumes: ["forecast:/app/forecaster/v2"]
+  forecaster:
+    <<: *common
+    image: ${VC_FORECASTER:?}
+    cpus: 1.0
+    mem_limit: 1024m
+    environment: {TZ: UTC}
+    volumes: ["forecast:/app/forecaster/v2"]
+  collector:
+    <<: *common
+    image: ${VC_COLLECTOR:?}
+    cpus: 0.5
+    mem_limit: 256m
+    command: ["python", "-B", "/harness/collector.py"]
+    environment:
+      VC_OPS: ${VC_OPS:?}
+      VC_TENANTS: ${VC_TENANTS:?}
+      VC_WARM: ${VC_WARM:?}
+      VC_START: ${VC_START:?}
+    volumes:
+      - ./collector.py:/harness/collector.py:ro
+      - ./analysis.py:/harness/analysis.py:ro
+      - ./workload.json:/harness/workload.json:ro
+      - forecast:/forecast:ro
+      - ${VC_COUNTERS:?}:/evidence
+  k6:
+    <<: *common
+    image: ${VC_K6:?}
+    cpus: 1.0
+    mem_limit: 768m
+    command: ["run", "--quiet", "--no-usage-report", "--out", "json=/evidence/k6-raw.ndjson", "/harness/workload.js"]
+    environment:
+      VC_TENANTS: ${VC_TENANTS:?}
+      VC_MODE: ${VC_MODE:?}
+      VC_START: ${VC_START:?}
+      VC_OPS: ${VC_OPS:?}
+      VC_DEV: ${VC_DEV:?}
+    volumes:
+      - ./workload.js:/harness/workload.js:ro
+      - ./workload.json:/harness/workload.json:ro
+      - ${VC_SAMPLES:?}:/evidence
+
+networks:
+  isolated:
+    internal: true
+    labels: {vc4.attempt: "${VC_PROJECT:?}"}
+volumes:
+  pg:
+    labels: {vc4.attempt: "${VC_PROJECT:?}"}
+  rd:
+    labels: {vc4.attempt: "${VC_PROJECT:?}"}
+  forecast:
+    labels: {vc4.attempt: "${VC_PROJECT:?}"}

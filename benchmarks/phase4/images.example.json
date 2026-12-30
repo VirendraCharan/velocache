@@ -1,0 +1,8 @@
+{
+  "app": "vc4-app:REPLACE_REVISION",
+  "forecaster": "vc4-forecaster:REPLACE_REVISION",
+  "postgres": "postgres:17",
+  "redis": "redis:7-alpine",
+  "collector": "python:3.11-slim",
+  "k6": "grafana/k6:REPLACE_APPROVED_VERSION"
+}
