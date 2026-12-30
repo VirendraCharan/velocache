@@ -23,9 +23,11 @@ def iso(epoch):
 
 
 def samples(epoch=EPOCH):
-    return [dict(tenant=i, slot=second, started=(epoch + second)*1000,
+    return [dict(tenant=i, slot=second, scenario=name, iteration=a.SCENARIOS[name].index(second),
+                 started=(epoch + second)*1000,
                  ended=(epoch + second)*1000+12, status=200, valid=True, ms=12.0)
-            for second in a.SLOTS for i in range(3)]
+            for second, (cycle, segment) in a.SLOTS.items() for i in range(3)
+            for name in [f"t{i}_c{cycle}_{segment}"]]
 
 
 def snapshots(ids=IDS, mode=a.MODES[1], epoch=EPOCH, finish=False, warmed=True):
@@ -52,7 +54,8 @@ def synthetic(path, meta, images, mark):
     with (path / "samples/k6-raw.ndjson").open("x") as f:
         for row in samples(epoch):
             tags = dict(tenantIndex=str(row["tenant"]), slot=str(row["slot"]), code="200", valid="true",
-                        started=str(row["started"]), ended=str(row["ended"]))
+                        started=str(row["started"]), ended=str(row["ended"]),
+                        scenario=row["scenario"], iteration=str(row["iteration"]))
             f.write(e.encode(dict(type="Point", metric="vc4_data_ms", data=dict(tags=tags, value=12))) + "\n")
     start = snapshots(ids, mode, epoch)
     e.write(counters / "start.json", start)
@@ -284,6 +287,135 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(batch.call_count, 4)
 
 
+class SchedulingTests(unittest.TestCase):
+    def setUp(self):
+        self.meta = dict(tenants=IDS, mode=a.MODES[0], epochMs=EPOCH*1000)
+        self.rows = samples()
+        self.start = snapshots(mode=a.MODES[0])
+        self.end = snapshots(mode=a.MODES[0], finish=True)
+
+    def evaluate(self, suppressed=(), drops=(0, 0)):
+        return a.evaluate(self.meta, self.rows, drops, self.start, self.end, {}, suppressed)
+
+    def pilot(self, overrun, early):
+        # Tenant indices for the three segment endpoints in each pilot cycle.
+        pattern = [("12", "012", "2"), ("12", "02", "01"), ("0", "02", "12"),
+                   ("2", "02", "012"), ("2", "012", "012")]
+        suppressed = []
+        for cycle, groups in enumerate(pattern):
+            for segment, indices in zip(("quietA", "burst", "quietB"), groups):
+                for index in indices:
+                    name = f"t{index}_c{cycle}_{segment}"
+                    slots = a.SCENARIOS[name]
+                    identity = dict(tenant=int(index), scenario=name, iteration=len(slots), slot=slots.stop)
+                    if overrun:
+                        started = (EPOCH + slots.stop) * 1000
+                        self.rows.append(dict(identity, started=started, ended=started+12,
+                                              status=200, valid=True, ms=12.0))
+                    else:
+                        suppressed.append(dict(identity, reason="endpoint"))
+        if early:
+            for row in self.rows:
+                shift = {0: 7, 600: 55, 1500: 120}.get(row["slot"], 6)
+                row["started"] -= shift
+                row["ended"] -= shift
+        # Healthy bypass counters reflect every delivered GET, including excess ones.
+        for pair, counts in [(self.start, (278, 279, 281)), (self.end, (699, 698, 703))]:
+            if overrun:
+                for batch in pair:
+                    for tenant, count in zip(IDS, counts):
+                        batch[tenant]["cache"]["misses"] = count
+                        batch[tenant]["origin"]["REQUEST_BYPASS"].update(attempts=count, successes=count)
+        return self.evaluate(suppressed)
+
+    def test_original_failure(self):
+        result = self.pilot(True, True)
+        self.assertEqual(result["reasons"], ["arrival distribution", "counter reconciliation",
+                                             "execution identity", "timing"])
+        self.assertEqual([result[k]["attempted"] for k in ("training", "measurement", "burstEntry")],
+                         [838, 1262, 93])
+        self.assertEqual([d["misses"] for d in result["tenantDeltas"]], [421, 419, 422])
+        self.assertEqual((result["duplicateArrivals"], result["unexpectedArrivals"]), (27, 3))
+
+    def test_only_iteration_budget(self):
+        self.assertEqual(self.pilot(False, True)["reasons"], ["timing"])
+
+    def test_only_utc_alignment(self):
+        # An unsuppressed slot 1500 starts at END after alignment, still outside the window.
+        result = self.pilot(True, False)
+        self.assertIn("arrival distribution", result["reasons"])
+        self.assertIn("counter reconciliation", result["reasons"])
+        self.assertIn("timing", result["reasons"])
+
+    def test_both_corrections(self):
+        result = self.pilot(False, False)
+        self.assertTrue(result["valid"], result)
+        self.assertEqual(len(result["suppressed"]), 30)
+        self.assertEqual([result[k]["attempted"] for k in ("training", "measurement", "burstEntry")],
+                         [828, 1242, 90])
+        self.assertEqual([d["misses"] for d in result["tenantDeltas"]], [414]*3)
+
+    def test_valid_suppression_does_not_excuse_counter_discrepancy(self):
+        for batch in self.end:
+            batch["a"]["cache"]["misses"] += 1
+        self.assertEqual(self.pilot(False, False)["reasons"], ["counter reconciliation"])
+
+    def test_execution_identity(self):
+        original = self.rows[0]
+        for change in (dict(scenario="unknown"), dict(scenario="t1_c0_quietA"),
+                       dict(scenario="t0_c1_quietA"), dict(tenant=2), dict(iteration=-1),
+                       dict(iteration=12), dict(iteration=1), dict(slot=10)):
+            with self.subTest(change=change):
+                self.rows[0] = dict(original, **change)
+                self.assertIn("execution identity", self.evaluate()["reasons"])
+
+    def test_non_boundary_early_or_excessively_late(self):
+        for skew in (-1, 1001):
+            row = self.rows[3]
+            row["started"] = (EPOCH + row["slot"]) * 1000 + skew
+            row["ended"] = row["started"] + 12
+            self.assertEqual(self.evaluate()["reasons"], ["timing"])
+
+    def test_suppression_cannot_replace_or_hide_arrivals(self):
+        endpoint = dict(tenant=0, scenario="t0_c0_quietA", slot=120, iteration=12, reason="endpoint")
+        self.assertTrue(self.evaluate([endpoint])["valid"])
+        for bad in ([endpoint, endpoint], [dict(endpoint, reason="unexpected")],
+                    [dict(endpoint, iteration=13, slot=130)], [dict(endpoint, iteration=11, slot=110)],
+                    [dict(endpoint, tenant=1)], [dict(endpoint, slot=121)]):
+            self.assertIn("unexpected suppression", self.evaluate(bad)["reasons"])
+        self.assertIn("dropped iterations", self.evaluate([endpoint], (1, 0))["reasons"])
+        self.rows.pop()
+        self.rows.append(self.rows[0])
+        result = self.evaluate([endpoint])
+        self.assertIn("arrival distribution", result["reasons"])
+        self.assertEqual((result["missingArrivals"], result["duplicateArrivals"]), (1, 1))
+
+    def test_raw_execution_evidence_and_setup_exclusion(self):
+        def point(metric, **tags):
+            return e.encode(dict(type="Point", metric=metric, data=dict(value=1, tags=tags)))
+
+        tags = dict(scenario="t0_c0_quietA", tenantIndex="0", iteration="0", slot="0",
+                    started=str(EPOCH*1000), ended=str(EPOCH*1000+1), valid="true", code="200")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "raw"
+            path.write_text("\n".join([point("http_reqs", name="token", status="0")]*10 +
+                                      [point("http_reqs", name="token", status="200")]*3 +
+                                      [point("vc4_data_ms", **tags), point("vc4_suppressed",
+                                       scenario="t0_c0_quietA", tenantIndex="0", iteration="12",
+                                       slot="120", reason="endpoint")]))
+            rows, drops, suppressed = a.read_raw(path)
+            self.assertEqual(rows, [dict(self.rows[0], ms=1.0, ended=EPOCH*1000+1)])
+            self.assertEqual(drops, [0, 0])
+            self.assertEqual(suppressed, [dict(scenario="t0_c0_quietA", tenant=0,
+                                               iteration=12, slot=120, reason="endpoint")])
+            for bad in (point("dropped_iterations", scenario="t0_c42_burst"),
+                        point("vc4_data_ms", **dict(tags, iteration="1.5")),
+                        point("vc4_data_ms", **{k: v for k, v in tags.items() if k != "iteration"})):
+                path.write_text(bad)
+                with self.assertRaises((KeyError, ValueError)):
+                    a.read_raw(path)
+
+
 class RecoveryTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("runtime.environment", return_value={"host": "synthetic"}))
@@ -291,7 +423,7 @@ class RecoveryTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
-        self.contract = dict(commit="a"*40, images={}, dirty=True, protocol=1, workload=a.CFG,
+        self.contract = dict(commit="a"*40, images={}, dirty=True, protocol=a.PROTOCOL, workload=a.CFG,
                              cpus=6, memoryBytes=1, docker="test", compose="test", python="test",
                              cpu="synthetic", host="synthetic")
         self.root = run.initialize(self.base, "full", self.contract)
@@ -301,6 +433,22 @@ class RecoveryTests(unittest.TestCase):
     def complete(self, record):
         self.assertTrue(run.execute(self.root, self.doc, record, self.contract, synthetic, lambda: EPOCH-120))
         return next((self.root / record["slot"]).glob("attempt-*"))
+
+    def test_replay_preserves_suppression_and_data_identity(self):
+        def with_endpoint(folder, *args):
+            synthetic(folder, *args)
+            tags = dict(scenario="t0_c0_quietA", tenantIndex="0", iteration="12", slot="120", reason="endpoint")
+            with (folder / "samples/k6-raw.ndjson").open("a") as stream:
+                stream.write(e.encode(dict(type="Point", metric="vc4_suppressed", data=dict(tags=tags, value=1))) + "\n")
+
+        record = self.records[0]
+        self.assertTrue(run.execute(self.root, self.doc, record, self.contract, with_endpoint, lambda: EPOCH-120))
+        folder = next((self.root / record["slot"]).glob("attempt-*"))
+        self.assertEqual(e.verify(folder)["suppressed"], [dict(scenario="t0_c0_quietA", tenant=0,
+                                                               iteration=12, slot=120, reason="endpoint")])
+        rows = (folder / "data-samples.ndjson").read_text().splitlines()
+        self.assertEqual(len(rows), 2070)
+        self.assertEqual(json.loads(rows[0]), samples()[0])
 
     def test_complete_and_export_no_private_logs(self):
         path = self.complete(self.records[2])
@@ -500,12 +648,17 @@ class RecoveryTests(unittest.TestCase):
         path = self.base / "raw"
         path.write_text("\n".join(e.encode(dict(type="Point", metric="dropped_iterations",
             data=dict(value=1, tags=dict(scenario=f"t0_c{i}_burst")))) for i in (0, 2, 3)))
-        self.assertEqual(a.read_raw(path), ([], [1, 2]))
+        self.assertEqual(a.read_raw(path), ([], [1, 2], []))
 
     def test_experiment_manifest_integrity(self):
         (self.root / "experiment.json").write_text(e.encode(dict(self.doc, kind="pilot")))
         with self.assertRaisesRegex(ValueError, "integrity"):
             run.read_manifest(self.root)
+
+    def test_legacy_protocol_requires_original_harness(self):
+        legacy = run.initialize(self.base, "pilot", dict(self.contract, protocol=1))
+        with self.assertRaisesRegex(ValueError, "unsupported protocol"):
+            run.read_manifest(legacy)
 
     def resource_layout(self):
         project = "vc4-" + "0"*32

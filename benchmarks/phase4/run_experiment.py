@@ -9,7 +9,7 @@ import re
 import time
 import uuid
 
-from analysis import END, MODES, aggregate, require
+from analysis import END, MODES, PROTOCOL, aggregate, require
 from evidence import digest, fingerprint, inventory, load, now, seal, verify, write
 import runtime
 
@@ -62,6 +62,7 @@ def read_manifest(root):
     doc = load(root / "experiment.json")
     require(doc["id"] == root.name and fingerprint(doc) == load(root / "identity.json")
             and doc["plan"] == plan(doc["kind"]), "experiment integrity")
+    require(doc["contract"].get("protocol") == PROTOCOL, "unsupported protocol, use original harness")
     return doc
 
 

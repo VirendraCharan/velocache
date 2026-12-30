@@ -9,9 +9,11 @@ From D:\VeloCache in Windows PowerShell, use Python 3.11 or later. The harness u
 ```powershell
 python -m unittest discover -s benchmarks/phase4 -p "test*.py" -v
 Get-Content benchmarks/phase4/workload.js -Raw | node --input-type=module --check
+node --check benchmarks/phase4/test_workload.js
+node --experimental-vm-modules --test benchmarks/phase4/test_workload.js
 ```
 
-Node only parses module syntax. k6 scheduling, container resource enforcement, startup timing, bind permissions, power loss and forecast production still need live validation.
+The Node tests load the production workload module with mocked k6 APIs, clock and HTTP. Use a Node version with the test runner and VM modules. Actual k6 scheduling, container resource enforcement, startup timing, bind permissions, power loss and forecast production still need live validation.
 
 ## Windows 11 preflight for a future approved session
 
@@ -88,6 +90,12 @@ The sorted SHA-256 input inventory covers both Dockerfiles and both .dockerignor
 
 ## Workload and acceptance
 
+Protocol 2 requires the originating k6 scenario, tenant index, zero-based iteration, scheduled slot and observed start and end in every data sample. Replay checks the complete identity against the planned segment. Protocol 1 experiments require their original harness revision for offline review. Keep the original evidence intact and initialize a fresh experiment for a changed contract.
+
+Each scenario admits indices below its duration times its per-minute rate divided by 60. The index equal to that budget emits a separate `vc4_suppressed` endpoint point without a GET. A later index records an anomaly and aborts. Replay rejects unexpected or repeated suppressions and all genuine drops. See `validation.json` for suppressions and missing, duplicate and unexpected arrival counts. Generic k6 iteration totals can include suppressed invocations. Only `vc4_data_ms` represents workload requests.
+
+Each admissible invocation targets the UTC epoch plus its own slot. Early invocations may request at most eight sleeps totaling at most one second. A clock rollback during the wait, an exhausted budget or excessive lateness aborts execution. Replay rejects early starts and retains the one-second maximum deviation, phase checks and drain requirements.
+
 UTC minute-aligned starts. Each of three synchronized tenants issues one GET /api/data?endpoint=/api/data per scheduled iteration. Two training cycles precede three measured cycles. Each 300-second cycle uses 120 seconds at 6/min, 120 seconds at 60/min and 60 seconds at 6/min per tenant. This yields 138 requests per tenant per cycle, 828 total training and 1,242 total measured. Each segment preallocates and caps six VUs per tenant. The 45 scenarios can allocate substantially more VUs than the active segment. Confirm generator headroom. The timeout is five seconds, the drain allowance ten seconds and maximum start deviation one second. No request retries or redirects. The limiter remains 100 requests per 60 seconds. The 40/min nominal margin must be checked against actual starts.
 
 All scenarios use signed JWTs. Only disabled requests carry the protected bypass. Only predictive mode enables scheduled warming. All use live forecasting. Validate HTTP 200 and the exact expected tenant body. A wrong 200 body aborts k6. Every failed attempt remains local, even if no complete stream could be sealed.
@@ -114,7 +122,7 @@ python $Harness status $Full
 python $Harness export $Full
 ```
 
-Export creates benchmarks/results/phase-4/<id>/<unique-export>/ with manifest, comparison, numeric request samples for accepted attempts and checksums. Only approved fields are exported. Review the output for sensitive information before manually tracking it. Never move private raw files to this tree. Incomplete exports have complete=false.
+Export creates benchmarks/results/phase-4/<id>/<unique-export>/ with manifest, comparison, normalized request samples for accepted attempts and checksums. Scenario names contain tenant indices, cycle numbers and segment names. Only approved fields are exported. Review the output for sensitive information before manually tracking it. Never move private raw files to this tree. Incomplete exports have complete=false.
 
 Offered, initiated and successful throughput are scheduled, attempted and correct responses divided by scheduled seconds. The measured denominator is 900 s. Fixed-rate delivery does not establish maximum capacity. HTTP errors exclude transport failures and include 429s. HTTP, transport and body error percentages use initiated requests. Drop percentage uses scheduled iterations. Only exact successful bodies enter nearest-rank latency percentiles in ms. Sort the raw k6 durations and take the ceiling of n times the percentile fraction, indexed from one.
 

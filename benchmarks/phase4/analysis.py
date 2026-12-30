@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
+PROTOCOL = 2
 CFG = json.loads(Path(__file__).with_name("workload.json").read_text())
 MODES = ("cache-disabled", "cache-aside", "predictive-warming")
 SOURCES = ("REQUEST_BYPASS", "REQUEST_CACHE_ASIDE", "REQUEST_OUTAGE", "PREDICTIVE")
@@ -31,13 +32,14 @@ def schedule():
     offset = 0
     for cycle in range(CFG["trainingCycles"] + CFG["measuredCycles"]):
         for part in CFG["segments"]:
-            for second in range(offset, offset + part["seconds"], 60 // part["perMinute"]):
-                yield second, (cycle, part["name"])
+            yield (cycle, part["name"]), range(offset, offset + part["seconds"], 60 // part["perMinute"])
             offset += part["seconds"]
 
 
-SLOTS = dict(schedule())
+SLOTS = {second: key for key, slots in schedule() for second in slots}
 MEASURED = sum(s >= TRAIN for s in SLOTS) * CFG["tenants"]
+SCENARIOS = {f"t{tenant}_c{cycle}_{segment}": slots for (cycle, segment), slots in schedule()
+             for tenant in range(CFG["tenants"])}
 
 
 def stamp(value):
@@ -92,7 +94,7 @@ def deltas(start, end, ids, mode):
 
 
 def read_raw(path):
-    samples, drops = [], [0, 0]
+    samples, drops, suppressed = [], [0, 0], []
     with path.open(encoding="utf8") as stream:
         for line in stream:
             point = json.loads(line)
@@ -101,16 +103,29 @@ def read_raw(path):
             data = point["data"]
             if point["metric"] == "dropped_iterations":
                 require(type(data["value"]) is int and data["value"] >= 0, "invalid drops")
-                cycle = int(data["tags"]["scenario"].split("_")[1][1:])
-                drops[int(cycle >= CFG["trainingCycles"])] += data["value"]
-            if point["metric"] == "vc4_data_ms":
+                scenario = data["tags"]["scenario"]
+                require(scenario in SCENARIOS, "unknown drop scenario")
+                drops[int(SCENARIOS[scenario][0] >= TRAIN)] += data["value"]
+            if point["metric"] in ("vc4_data_ms", "vc4_suppressed"):
                 tags = data["tags"]
+                identity = dict(scenario=tags["scenario"])
+                for key, tag in (("tenant", "tenantIndex"), ("iteration", "iteration"), ("slot", "slot")):
+                    value = tags[tag]
+                    require(isinstance(value, str) and value.isascii() and value.isdecimal()
+                            and str(int(value)) == value, "invalid execution index")
+                    identity[key] = int(value)
+                if point["metric"] == "vc4_suppressed":
+                    require(type(data["value"]) is int and data["value"] == 1, "invalid suppression")
+                    require(identity["scenario"] in SCENARIOS and tags["reason"] in ("endpoint", "unexpected"),
+                            "unknown suppression identity")
+                    suppressed.append(dict(identity, reason=tags["reason"]))
+                    continue
                 require(tags["valid"] in ("true", "false"), "body validation missing")
-                samples.append(dict(tenant=int(tags["tenantIndex"]), slot=int(tags["slot"]),
+                samples.append(dict(identity,
                                     started=int(tags["started"]), ended=int(tags["ended"]),
                                     status=int(tags["code"]), valid=tags["valid"] == "true",
                                     ms=float(data["value"])))
-    return samples, drops
+    return samples, drops, suppressed
 
 
 def ratio(a, b, scale=1):
@@ -165,7 +180,17 @@ def reconciles(values, count, mode):
     return bypass == 0 and aside <= misses and (not misses or aside + writes > 0)
 
 
-def evaluate(meta, rows, drops, start, end, predictions):
+def valid_identity(row, endpoint=False):
+    name, i = row["scenario"], row["iteration"]
+    slots = SCENARIOS.get(name)
+    if not slots or not name.startswith(f"t{row['tenant']}_") or type(i) is not int:
+        return False
+    if endpoint:
+        return i == len(slots) and row["slot"] == slots.stop
+    return 0 <= i < len(slots) and row["slot"] == slots[i]
+
+
+def evaluate(meta, rows, drops, start, end, predictions, suppressed=()):
     ids, mode, epoch = meta["tenants"], meta["mode"], meta["epochMs"]
     require(len(set(ids)) == len(ids) == CFG["tenants"] and mode in MODES and epoch % 60000 == 0, "plan")
     diff = deltas(start, end, ids, mode)
@@ -183,14 +208,21 @@ def evaluate(meta, rows, drops, start, end, predictions):
         phase["initiatedRps"] = ratio(phase["attempted"], TRAIN if phase is training else WINDOW)
     if any(drops):
         issues.append("dropped iterations")
+    if any(not valid_identity(r) for r in rows):
+        issues.append("execution identity")
+    if (any(r["reason"] != "endpoint" or not valid_identity(r, endpoint=True) for r in suppressed)
+            or len({r["scenario"] for r in suppressed}) != len(suppressed)):
+        issues.append("unexpected suppression")
     expected = {(i, slot) for i in range(len(ids)) for slot in SLOTS}
-    if len(rows) != len(expected) or {(r["tenant"], r["slot"]) for r in rows} != expected:
+    actual = {(r["tenant"], r["slot"]) for r in rows}
+    if len(rows) != len(expected) or actual != expected:
         issues.append("arrival distribution")
     if summary["failed"] or training["failed"]:
         issues.append("response failure")
     for r in rows:
         require(math.isfinite(r["ms"]) and r["ms"] >= 0, "invalid latency")
         if (not epoch <= r["started"] < epoch + END * 1000
+                or r["started"] < epoch + 1000 * r["slot"]
                 or abs(r["started"] - epoch - 1000 * r["slot"]) > CFG["maxSkewMs"]
                 or not 0 <= r["ended"] - r["started"] <= 1000 * CFG["timeoutSeconds"] + 100
                 or (r["slot"] < TRAIN) != (r["started"] < epoch + TRAIN * 1000)):
@@ -234,6 +266,8 @@ def evaluate(meta, rows, drops, start, end, predictions):
     summary["drainMs"] = max(0, max((r["ended"] for r in measured), default=0) - epoch - END * 1000)
     first = [r for r in measured if 120 <= r["slot"] % CYCLE < 130]
     return dict(valid=not issues, reasons=sorted(set(issues)), droppedAllPhases=sum(drops),
+                suppressed=list(suppressed), missingArrivals=len(expected - actual),
+                duplicateArrivals=len(rows) - len(actual), unexpectedArrivals=len(actual - expected),
                 tenantDeltas=[diff[t] for t in ids],
                 training=training, measurement=summary, activation=activation,
                 burstEntry=requests(first, 90, 30))

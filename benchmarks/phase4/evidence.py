@@ -161,9 +161,9 @@ def analyze(path):
     validate_ownership(path, meta, runtime)
     counters = path / "counters"
     start, end = load(counters / "start.json"), load(counters / "end.json")
-    rows, drops = read_raw(path / "samples/k6-raw.ndjson")
+    rows, drops, suppressed = read_raw(path / "samples/k6-raw.ndjson")
     activity, entries, observed = forecast_activity(counters, meta, start[1], end[0])
-    result = evaluate(meta, rows, drops, start, end, activity)
+    result = evaluate(meta, rows, drops, start, end, activity, suppressed)
     result["burstDiagnostics"] = entries
     if not observed:
         result["reasons"].append("missing forecast history")

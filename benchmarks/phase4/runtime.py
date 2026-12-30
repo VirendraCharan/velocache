@@ -9,7 +9,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from analysis import END, CFG, require
+from analysis import END, CFG, PROTOCOL, require
 from evidence import SERVICES, digest, now, safe_log, write
 
 HERE = Path(__file__).resolve().parent
@@ -80,7 +80,7 @@ def contract(images):
     info = json.loads(docker("info", "--format", "{{json .}}"))
     hardware = environment()
     require(info["OSType"] == "linux", "Linux container engine required")
-    return dict(protocol=1, commit=head, dirty=bool(dirty), images=ids, workload=CFG,
+    return dict(protocol=PROTOCOL, commit=head, dirty=bool(dirty), images=ids, workload=CFG,
                 workerRequirements=(ROOT / "forecaster/requirements.txt").read_text().splitlines(),
                 cpuModel=hardware.get("cpuModel"), ramKiB=hardware.get("ramKiB"),
                 resourceMiB=MEMORY, resourceCPUs=CPUS,
