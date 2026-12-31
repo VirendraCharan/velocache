@@ -38,6 +38,6 @@ public record ForecastFileIdentity(String tenant, String endpoint) {
     }
 
     public static ForecastFileIdentity from(ForecastData forecast) {
-        return new ForecastFileIdentity(forecast.getTenantId(), forecast.getEndpoint());
+        return new ForecastFileIdentity(forecast.tenantId(), forecast.endpoint());
     }
 }

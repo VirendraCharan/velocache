@@ -10,12 +10,10 @@ import org.springframework.stereotype.Service;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 
 @Service
@@ -53,17 +51,14 @@ public class TenantTrafficService {
         return redisTemplate.opsForZSet().rangeWithScores(key, 0, -1);
     }
 
-    public Map<Integer, Integer> getCountsByMinute(String tenantId, String endpoint) {
+    public Map<Long, Integer> getCountsByEpochMinute(String tenantId, String endpoint) {
         Set<ZSetOperations.TypedTuple<Object>> entries = getRecentEntries(tenantId, endpoint);
-        Map<Integer, Integer> countsByMinute = new LinkedHashMap<>();
+        Map<Long, Integer> countsByMinute = new TreeMap<>();
 
         for (ZSetOperations.TypedTuple<Object> entry : entries) {
             long timestampMs = entry.getScore().longValue();
-            LocalDateTime dt = LocalDateTime.ofInstant(
-                    java.time.Instant.ofEpochMilli(timestampMs), ZoneId.systemDefault());
-            int minuteOfDay = dt.getHour() * 60 + dt.getMinute();
-
-            countsByMinute.merge(minuteOfDay, 1, Integer::sum);
+            long epochMinute = Math.floorDiv(timestampMs, 60_000L);
+            countsByMinute.merge(epochMinute, 1, Integer::sum);
         }
 
         return countsByMinute;

@@ -22,6 +22,10 @@ def iso(epoch):
     return datetime.fromtimestamp(epoch, timezone.utc).isoformat()
 
 
+def forecast_iso(epoch):
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
 def samples(epoch=EPOCH):
     return [dict(tenant=i, slot=second, scenario=name, iteration=a.SCENARIOS[name].index(second),
                  started=(epoch + second)*1000,
@@ -69,9 +73,10 @@ def synthetic(path, meta, images, mark):
                 continue
             item = dict(second=sec, forecasts=[])
             if sec == 665:
-                item["forecasts"] = [dict(tenant_id=t, endpoint="/api/data", method="rhythm",
-                    confidence="high", generated_at=iso(epoch+665)[:19],
-                    predicted_spike_at=iso(epoch+720)[:19]) for t in ids]
+                item["forecasts"] = [dict(schema_version=3, tenant_id=t, endpoint="/api/data", method="rhythm",
+                    confidence="high", generated_at=forecast_iso(epoch+665),
+                    latest_observed_at=forecast_iso(epoch+660), predicted_spike_at=forecast_iso(epoch+720),
+                    current_baseline=4.6, reason=None) for t in ids]
             if diagnostic:
                 item["snapshots"] = {t: dict(start[0][t], capturedAtUtc=iso(epoch+sec+i*0.1))
                                      for i, t in enumerate(ids)}
@@ -499,8 +504,8 @@ class RecoveryTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "ownership"):
                     e.verify(path)
 
-    def diagnostic_fixture(self):
-        path = self.complete(self.records[1])
+    def diagnostic_fixture(self, mode="cache-aside"):
+        path = self.complete(next(record for record in self.records if record["mode"] == mode))
         folder = path / "counters"
         meta = e.load(path / "manifest.json")
         start, end = e.load(folder / "start.json")[1], e.load(folder / "end.json")[0]
@@ -547,6 +552,46 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "diagnostic timing"):
             replay(rows)
 
+    def test_v3_forecast_timestamps_preserve_activation(self):
+        self.assertEqual(e.forecast_stamp("1970-01-01T00:00:01.250Z"), 1250)
+        rows, ids, replay = self.diagnostic_fixture(mode="predictive-warming")
+        activity, _, observed = replay(rows)
+        self.assertTrue(observed)
+        self.assertEqual(activity, {tenant: dict(eligible=1, matched=1) for tenant in ids})
+
+    def test_v3_forecast_rejects_invalid_timestamp_and_legacy_schema(self):
+        rows, _, replay = self.diagnostic_fixture()
+        forecast = next(row["forecasts"][0] for row in rows if row["forecasts"])
+        canonical = forecast["generated_at"]
+        for field, invalid in (
+            ("generated_at", canonical + "Z"),
+            ("generated_at", canonical[:-1]),
+            ("generated_at", canonical[:-1] + "+00:00"),
+            ("generated_at", "2026-02-30T12:00:00.000Z"),
+            ("generated_at", "2026-01-01T12:00:00Z"),
+            ("generated_at", 1767268800000),
+            ("latest_observed_at", {"timestamp": canonical}),
+            ("predicted_spike_at", None),
+            ("schema_version", 2),
+            ("schema_version", "3"),
+        ):
+            with self.subTest(field=field, invalid=invalid):
+                original = forecast[field]
+                forecast[field] = invalid
+                with self.assertRaises(ValueError):
+                    replay(rows)
+                forecast[field] = original
+
+    def test_v3_insufficient_history_has_no_activation(self):
+        rows, ids, replay = self.diagnostic_fixture()
+        for row in rows:
+            for forecast in row["forecasts"]:
+                forecast.update(method="none", confidence="low", reason="insufficient_history",
+                                latest_observed_at=None, predicted_spike_at=None, current_baseline=None)
+        activity, _, observed = replay(rows)
+        self.assertTrue(observed)
+        self.assertEqual(activity, {tenant: dict(eligible=0, matched=0) for tenant in ids})
+
     def test_build_input_drift_and_exclusions(self):
         source = self.base / "source"
         here = source / "benchmarks/phase4"
@@ -557,7 +602,8 @@ class RecoveryTests(unittest.TestCase):
         for name in inputs + [private, "pom.xml", "Dockerfile", ".dockerignore", "forecaster/.dockerignore",
                               "forecaster/Dockerfile", "forecaster/requirements.txt",
                               "forecaster/slidingWindowForecaster.py", "forecaster/run_forecaster_loop.py",
-                              "forecaster/v2/history-export.csv", "target/output.jar", ".env", "benchmarks/phase4/analysis.py"]:
+                              "forecaster/v2/history-export.csv", "forecaster/v3/history-export.csv",
+                              "target/output.jar", ".env", "benchmarks/phase4/analysis.py"]:
             file = source / name
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text("fixture")
@@ -566,7 +612,8 @@ class RecoveryTests(unittest.TestCase):
             hashes = runtime.source_hashes()
             self.assertEqual(list(hashes), sorted(hashes))
             self.assertTrue(set(hashes).isdisjoint({private, ".env", "target/output.jar",
-                                                    "forecaster/v2/history-export.csv"}))
+                                                    "forecaster/v2/history-export.csv",
+                                                    "forecaster/v3/history-export.csv"}))
             contract = dict(self.contract, sourceHashes=hashes)
             doc = dict(self.doc, contract=contract)
             for name in inputs + ["forecaster/.dockerignore"]:
@@ -656,9 +703,19 @@ class RecoveryTests(unittest.TestCase):
             run.read_manifest(self.root)
 
     def test_legacy_protocol_requires_original_harness(self):
-        legacy = run.initialize(self.base, "pilot", dict(self.contract, protocol=1))
-        with self.assertRaisesRegex(ValueError, "unsupported protocol"):
-            run.read_manifest(legacy)
+        for protocol in (1, 2):
+            with self.subTest(protocol=protocol):
+                legacy = run.initialize(self.base, "pilot", dict(self.contract, protocol=protocol))
+                with self.assertRaisesRegex(ValueError, "unsupported protocol"):
+                    run.read_manifest(legacy)
+
+    def test_attempt_crossing_utc_midnight_is_rejected_before_provisioning(self):
+        runner = Mock()
+        near_midnight = EPOCH + 12 * 3600 - 180
+        with self.assertRaisesRegex(ValueError, "avoid UTC midnight"):
+            run.execute(self.root, self.doc, self.records[0], self.contract, runner, lambda: near_midnight)
+        runner.assert_not_called()
+        self.assertFalse((self.root / self.records[0]["slot"]).exists())
 
     def resource_layout(self):
         project = "vc4-" + "0"*32
@@ -670,8 +727,9 @@ class RecoveryTests(unittest.TestCase):
         for s in e.SERVICES:
             config["services"][s] = dict(image=images[s]["ref"], labels=labels, networks={"isolated": {}},
                                          volumes=[])
-        for s, key, target in (("app", "forecast", "/app/forecaster/v2"),
-                               ("forecaster", "forecast", "/app/forecaster/v2"),
+        config["services"]["app"]["environment"] = {"VELOCACHE_FORECAST_DIRECTORY": "/app/forecaster/v3"}
+        for s, key, target in (("app", "forecast", "/app/forecaster/v3"),
+                               ("forecaster", "forecast", "/app/forecaster/v3"),
                                ("collector", "forecast", "/forecast"),
                                ("postgres", "pg", "/var/lib/postgresql/data"), ("redis", "rd", "/data")):
             config["services"][s]["volumes"].append(dict(type="volume", source=key, target=target,
@@ -716,6 +774,20 @@ class RecoveryTests(unittest.TestCase):
         config["services"]["k6"]["volumes"][-1]["source"] = str(runtime.ROOT)
         with self.assertRaisesRegex(ValueError, "unexpected bind"):
             runtime.validate_config(config, project, self.root, images)
+
+    def test_forecast_mounts_and_override_cannot_split_app_and_worker(self):
+        config, project, images = self.resource_layout()
+        for service in ("app", "forecaster"):
+            with self.subTest(service=service):
+                broken = deepcopy(config)
+                broken["services"][service]["volumes"][0]["target"] = "/app/forecaster/v2"
+                with self.assertRaisesRegex(ValueError, "mount target"):
+                    runtime.validate_config(broken, project, self.root, images)
+        for environment in ({}, {"VELOCACHE_FORECAST_DIRECTORY": "/app/forecaster/v2"}):
+            broken = deepcopy(config)
+            broken["services"]["app"]["environment"] = environment
+            with self.assertRaisesRegex(ValueError, "forecast directory"):
+                runtime.validate_config(broken, project, self.root, images)
 
     def test_lock_conflict_and_stale_file(self):
         with run.exclusive(self.root):

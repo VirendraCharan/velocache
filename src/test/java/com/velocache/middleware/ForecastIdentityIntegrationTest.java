@@ -6,17 +6,31 @@ import com.velocache.middleware.service.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.nio.file.Files;
-import java.time.LocalDateTime;
+import java.time.Clock;
+import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static com.velocache.middleware.ForecastFixtures.*;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class ForecastIdentityIntegrationTest extends TestcontainersIntegrationSupport {
+    @TestConfiguration
+    static class FixedTime {
+        @Bean
+        @Primary
+        Clock integrationClock() {
+            return Clock.fixed(MIDNIGHT.minusSeconds(60), ZoneOffset.UTC);
+        }
+    }
+
     @Autowired StringRedisTemplate redis;
     @Autowired TenantTrafficService traffic;
     @Autowired TelemetryExportScheduler exporter;
@@ -43,7 +57,7 @@ class ForecastIdentityIntegrationTest extends TestcontainersIntegrationSupport {
     }
 
     @Test
-    void exportsOnlyValidV2Keys() throws Exception {
+    void exportsV3TelemetryOnlyFromValidV2Keys() throws Exception {
         String legacy = "velocache:traffic:old:/api/data";
         String malformed = "velocache:traffic-v2:ff:61";
         redis.opsForValue().set(legacy, "legacy");
@@ -53,7 +67,7 @@ class ForecastIdentityIntegrationTest extends TestcontainersIntegrationSupport {
         assertFalse(traffic.getAllTrafficKeys().contains(legacy));
         exporter.checkIn();
         String csv = Files.readString(forecastDirectory.resolve(identity.digest() + "-export.csv"));
-        assertTrue(csv.startsWith("v2,\"a:__,\"\"雪\",\"/A~\"\nminute,request_count\n"));
+        assertTrue(csv.startsWith("v3,\"a:__,\"\"雪\",\"/A~\"\nepoch_minute,request_count\n"));
         assertEquals("legacy", redis.opsForValue().get(legacy));
         redis.delete(List.of(legacy, malformed, TelemetryKey.encode(identity.tenant(), identity.endpoint())));
     }
@@ -63,14 +77,16 @@ class ForecastIdentityIntegrationTest extends TestcontainersIntegrationSupport {
         String endpoint = "/api/data";
         String tenant = "Case:__";
         String other = "case:__";
-        var now = LocalDateTime.now();
-        String json = """
-                {"tenant_id":"%s","endpoint":"/api/data","confidence":"high",
-                 "generated_at":"%s","predicted_spike_at":"%s"}
-                """.formatted(tenant, now, now.plusSeconds(55));
+        var now = MIDNIGHT.minusSeconds(60);
+        String json = rhythm(tenant, endpoint, now, now, MIDNIGHT);
+        String legacyJson = """
+                {"tenant_id":"Case:__","endpoint":"/api/data","confidence":"high",
+                 "generated_at":"2026-12-31T23:59:00","predicted_spike_at":"2027-01-01T00:00:00"}
+                """;
         var legacy = forecastDirectory.resolve("Case__~api~data-forecast.json");
-        Files.writeString(legacy, json);
+        Files.writeString(legacy, legacyJson);
         Files.writeString(forecastDirectory.resolve(new ForecastFileIdentity(other, endpoint).forecastName()), json);
+        Files.writeString(forecastDirectory.resolve(new ForecastFileIdentity(tenant, "/api/Data").forecastName()), json);
         Files.writeString(forecastDirectory.resolve("0".repeat(64) + "-forecast.json"), "{");
         assertEquals("missing", dashboard.getForecastStatus(other, endpoint).getStatus());
         warmer.warmCache();
@@ -81,7 +97,7 @@ class ForecastIdentityIntegrationTest extends TestcontainersIntegrationSupport {
         warmer.warmCache();
         assertTrue(redis.hasKey(cache.build(tenant, endpoint)));
         assertFalse(redis.hasKey(cache.build(other, endpoint)));
-        assertEquals(json, Files.readString(legacy));
+        assertEquals(legacyJson, Files.readString(legacy));
         redis.delete(cache.build(tenant, endpoint));
     }
 }

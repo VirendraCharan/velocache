@@ -2,6 +2,8 @@
 
 The [December 2026 report](../results/phase-4/p4-20261230T182408Z-6a1e5a3c-96852ca66186/README.md) covers the completed nine-run experiment. Obtain separate approval before new image preparation, infrastructure creation or load generation.
 
+The published runs used the previous forecast implementation and measurement protocol 2. For new experiments, the executable harness uses protocol 3 and reads v3 forecast JSON with explicit UTC timestamps. Use the original harness to replay a protocol 2 experiment and the historical verifier below to check the publication. New runs still avoid UTC midnight because warming events carry time-of-day labels.
+
 ## Verify the published results offline
 
 From the repository root, use Python 3.11 or later. This command reads only the published package. It needs no Docker, private evidence, credentials, network or third-party packages.
@@ -61,7 +63,7 @@ The inventory reads AC and battery status, the active power scheme, sleep, hiber
 
 Prepare a private JSON file outside the repository following images.example.json. Replace all placeholders with approved local tags or digests. Use PostgreSQL 17, Redis 7 Alpine, Python 3.11 slim with the default Python command available, the existing worker and application builds, and a pinned Grafana k6 version. Local image IDs are frozen at initialization and checked at creation. No image acquisition, builds or dependency installation are performed by the harness.
 
-Only the orchestrator should invoke compose.benchmark.yml. It supplies a random vc4 project per attempt, an internal network, three project-owned volumes, no fixed container names, no external resources and no host ports. The app and worker share only /app/forecaster/v2. The collector reads the same volume read-only. Harness source mounts are read-only. Each client can write only its own fresh evidence subdirectory on the host. The main Compose files, MySQL and dashboard are excluded.
+Only the orchestrator should invoke compose.benchmark.yml. It supplies a random vc4 project per attempt, an internal network, three project-owned volumes, no fixed container names, no external resources and no host ports. The app and worker share the forecast volume at `/app/forecaster/v3`. The collector reads that volume at `/forecast` through a read-only mount. Harness source mounts are read-only. Each client can write only its own fresh evidence subdirectory on the host. The main Compose files, MySQL and dashboard are excluded.
 
 Resource limits in CPUs and MiB are app 2/1536, PostgreSQL 1/512, Redis 0.5/256, worker 1/1024, collector 0.5/256 and k6 1/768. JVM heap is 512–768 MiB. The application uses dev token issuance, ephemeral secrets, three unique allow-listed tenants, demo traffic off and the standard 120-second TTL with existing jitter. The local Docker administrator can inspect environment variables. Never publish container inspection output, environment dumps, raw logs or token responses.
 

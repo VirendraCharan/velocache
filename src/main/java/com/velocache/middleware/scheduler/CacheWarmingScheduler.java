@@ -1,7 +1,7 @@
 package com.velocache.middleware.scheduler;
 
-import com.velocache.middleware.dto.ForecastData;
 import com.velocache.middleware.service.BenchmarkMetrics;
+import com.velocache.middleware.service.ForecastContract;
 import com.velocache.middleware.service.OriginSource;
 import com.velocache.middleware.service.WarmingEventLog;
 import org.slf4j.Logger;
@@ -9,7 +9,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import tools.jackson.databind.ObjectMapper;
 import com.velocache.middleware.service.CacheKeyBuilder;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import com.velocache.middleware.service.OriginService;
@@ -17,8 +16,9 @@ import org.springframework.beans.factory.annotation.Value;
 
 import com.velocache.middleware.service.ForecastFileIdentity;
 import java.io.File;
-import java.time.LocalDateTime;
-import java.util.Map;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Component
@@ -26,7 +26,9 @@ public class CacheWarmingScheduler {
     @Autowired
     private BenchmarkMetrics metrics;
     @Autowired
-    private ObjectMapper objectMapper;
+    private ForecastContract forecastContract;
+    @Autowired
+    private Clock clock;
     @Autowired
     private CacheKeyBuilder cacheKeyBuilder;
     @Autowired
@@ -34,12 +36,12 @@ public class CacheWarmingScheduler {
     @Autowired
     private StringRedisTemplate stringRedisTemplate;
     private static final Logger logger = LoggerFactory.getLogger(CacheWarmingScheduler.class);
-    @Value("${velocache.forecast-directory:forecaster/v2}")
+    @Value("${velocache.forecast-directory:forecaster/v3}")
     private File forecastDirectory;
     private static final int WARM_LEAD_SECONDS = 60;
-    private static final int STALE_MINUTES = 15;
     private static final String CACHEABLE_ENDPOINT = "/api/data";
-    private final Map<String, LocalDateTime> warmedForecasts = new ConcurrentHashMap<>();
+    private record WarmingClaim(ForecastFileIdentity identity, Instant spikeAt) {}
+    private final Set<WarmingClaim> warmedForecasts = ConcurrentHashMap.newKeySet();
     @Value("${velocache.warming.enabled:true}")
     private volatile boolean warmingEnabled;
 
@@ -57,8 +59,9 @@ public class CacheWarmingScheduler {
         if (!warmingEnabled) {
             return;
         }
-        LocalDateTime cleanupBefore = LocalDateTime.now().minusMinutes(2);
-        warmedForecasts.entrySet().removeIf(entry -> entry.getValue().isBefore(cleanupBefore));
+        Instant now = clock.instant();
+        Instant cleanupBefore = now.minusSeconds(120);
+        warmedForecasts.removeIf(claim -> claim.spikeAt().isBefore(cleanupBefore));
         logger.info("checking forecast...");
 
         File[] files = forecastDirectory.listFiles((dir, name) -> name.matches("[0-9a-f]{64}-forecast[.]json"));
@@ -67,44 +70,38 @@ public class CacheWarmingScheduler {
         }
 
         for (File file : files) {
-            String warmMapKey = null;
+            WarmingClaim claimed = null;
             try {
-                ForecastData forecast = objectMapper.readValue(file, ForecastData.class);
-                if (!ForecastFileIdentity.from(forecast).forecastName().equals(file.getName())) {
-                    continue;
-                }
+                var forecast = forecastContract.read(file);
                 logger.info("Read forecast: tenant={} endpoint={} spike={} confidence={}",
-                        forecast.getTenantId(), forecast.getEndpoint(),
-                        forecast.getPredictedSpikeAt(), forecast.getConfidence());
-                if (!"high".equals(forecast.getConfidence())) {
+                        forecast.tenantId(), forecast.endpoint(), forecast.predictedSpikeAt(), forecast.confidence());
+                if (!"high".equals(forecast.confidence()) || !"rhythm".equals(forecast.method())
+                        || !CACHEABLE_ENDPOINT.equals(forecast.endpoint())) {
                     continue;
                 }
-                if (!CACHEABLE_ENDPOINT.equals(forecast.getEndpoint())) {
+                var freshness = forecastContract.freshness(forecast, now);
+                if (freshness != ForecastContract.Freshness.VALID) {
+                    logger.warn("Skipping forecast {} with {} freshness", file.getName(), freshness);
                     continue;
                 }
-                LocalDateTime generatedAt = LocalDateTime.parse(forecast.getGeneratedAt());
-                if (generatedAt.isBefore(LocalDateTime.now().minusMinutes(STALE_MINUTES))) {
-                    logger.warn("Stale forecast {} (generated {}), skipping", file.getName(), generatedAt);
+                Instant spikeAt = forecast.predictedSpikeAt();
+                if (!spikeAt.isAfter(now) || spikeAt.isAfter(now.plusSeconds(WARM_LEAD_SECONDS))) {
                     continue;
                 }
-                if (forecast.getPredictedSpikeAt() == null) {
+                WarmingClaim claim = new WarmingClaim(ForecastFileIdentity.from(forecast), spikeAt);
+                if (!warmedForecasts.add(claim)) {
                     continue;
                 }
-                LocalDateTime spikeAt = LocalDateTime.parse(forecast.getPredictedSpikeAt());
-                LocalDateTime now = LocalDateTime.now();
-                if (spikeAt.isAfter(now) && !spikeAt.isAfter(now.plusSeconds(WARM_LEAD_SECONDS))) {
-                    String mapKey = forecast.getTenantId() + "|" + forecast.getEndpoint() + "|" + forecast.getPredictedSpikeAt();
-                    if (warmedForecasts.putIfAbsent(mapKey, spikeAt) != null) {
-                        continue;
-                    }
-                    warmMapKey = mapKey;
-                    logger.info("SPIKE SOON: tenant={} endpoint={} at {}",
-                            forecast.getTenantId(), forecast.getEndpoint(), spikeAt);
-                    warm(forecast.getTenantId(), forecast.getEndpoint());
+                claimed = claim;
+                logger.info("SPIKE SOON: tenant={} endpoint={} at {}", forecast.tenantId(), forecast.endpoint(), spikeAt);
+                if (!spikeAt.isAfter(clock.instant())) {
+                    warmedForecasts.remove(claim);
+                    continue;
                 }
+                warm(forecast.tenantId(), forecast.endpoint());
             } catch (Exception e) {
-                if (warmMapKey != null) {
-                    warmedForecasts.remove(warmMapKey);
+                if (claimed != null) {
+                    warmedForecasts.remove(claimed);
                 }
                 logger.warn("Could not read {}: {}", file.getName(), e.getClass().getSimpleName());
             }

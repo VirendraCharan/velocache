@@ -1,31 +1,39 @@
-import pandas as pd
-import numpy as np
-import os
 import csv
 import hashlib
+import json
+import os
 import re
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
+import numpy as np
+import pandas as pd
 from sklearn.linear_model import LinearRegression
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+EXPORT_COLUMNS = ["epoch_minute", "request_count"]
+UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+MAX_EPOCH_MINUTE = (datetime.max.replace(tzinfo=timezone.utc) - UNIX_EPOCH) // timedelta(minutes=1)
+MAX_REQUEST_COUNT = 2**31 - 1
+MAX_OBSERVATION_AGE = timedelta(minutes=15)
+
 
 def forecast_next(df, window_size=15, steps_ahead=5):
     recent = df.tail(window_size)
-    X = recent["minute"].values.reshape(-1, 1)
+    minutes = recent["epoch_minute"].to_numpy()
+    last_minute = minutes[-1]
+    X = (minutes - last_minute).reshape(-1, 1)
     y = recent["request_count"].values
 
     model = LinearRegression()
     model.fit(X, y)
 
-    last_minute = recent["minute"].values[-1]
-    future_minutes = np.array([last_minute + i for i in range(1, steps_ahead + 1)]).reshape(-1, 1)
-    predictions = model.predict(future_minutes)
+    offsets = np.arange(1, steps_ahead + 1)
+    predictions = model.predict(offsets.reshape(-1, 1))
 
-    return future_minutes.flatten(), predictions
+    return last_minute + offsets, predictions
 
-import json
-from datetime import datetime, timedelta
 
 def find_next_rush(df):
     counts = df["request_count"]
@@ -33,7 +41,7 @@ def find_next_rush(df):
         return None
 
     peak_level = counts.max() * 0.8
-    peak_minutes = df[counts >= peak_level]["minute"].tolist()
+    peak_minutes = df[counts >= peak_level]["epoch_minute"].tolist()
 
     rush_starts = []
     previous = None
@@ -57,27 +65,75 @@ def identity_digest(tenant, endpoint):
     return digest.hexdigest()
 
 
-def run_forecast(csv_path):
+def read_export(csv_path):
     with csv_path.open(encoding="utf-8", newline="") as source:
-        version, tenant_id, endpoint_name = next(csv.reader(source, strict=True))
-        if version != "v2" or not tenant_id.strip() or not endpoint_name:
+        reader = csv.reader(source, strict=True)
+        metadata = next(reader, [])
+        if len(metadata) != 3:
+            raise ValueError("Invalid identity metadata")
+        version, tenant_id, endpoint_name = metadata
+        if version != "v3":
+            raise ValueError("Unsupported export schema")
+        if not tenant_id.strip() or not endpoint_name:
             raise ValueError("Invalid identity metadata")
         digest = identity_digest(tenant_id, endpoint_name)
         if csv_path.name != digest + "-export.csv":
             raise ValueError("Export identity mismatch")
-        df = pd.read_csv(source)
-        if list(df.columns) != ["minute", "request_count"]:
+        if next(reader, []) != EXPORT_COLUMNS:
             raise ValueError("Unexpected export header")
 
-    if len(df) < 5:
-        result = {
-            "tenant_id": tenant_id,
-            "endpoint": endpoint_name,
-            "predicted_spike_at": None,
-            "confidence": "low",
-            "reason": "insufficient_history",
-            "generated_at": datetime.now().isoformat()
-        }
+        rows = []
+        previous_minute = -1
+        for row in reader:
+            if len(row) != 2 or any(not re.fullmatch(r"[0-9]{1,10}", value) for value in row):
+                raise ValueError("Invalid epoch minute or request count")
+            minute, count = map(int, row)
+            if minute > MAX_EPOCH_MINUTE or not 1 <= count <= MAX_REQUEST_COUNT:
+                raise ValueError("Epoch minute or request count out of range")
+            if minute <= previous_minute:
+                raise ValueError("Epoch minutes must be strictly increasing")
+            rows.append((minute, count))
+            previous_minute = minute
+    return tenant_id, endpoint_name, digest, pd.DataFrame(rows, columns=EXPORT_COLUMNS)
+
+
+def epoch_minute_as_utc(minute):
+    if not 0 <= minute <= MAX_EPOCH_MINUTE:
+        raise ValueError("Prediction falls outside the supported timestamp range")
+    return UNIX_EPOCH + timedelta(minutes=int(minute))
+
+
+def utc_timestamp(instant):
+    return instant.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def run_forecast(csv_path, *, now=None):
+    tenant_id, endpoint_name, digest, df = read_export(csv_path)
+    generated_at = datetime.now(timezone.utc) if now is None else now
+    if generated_at.utcoffset() is None:
+        raise ValueError("Generation time must be timezone-aware")
+    generated_at = generated_at.astimezone(timezone.utc)
+    generated_at = generated_at.replace(microsecond=generated_at.microsecond // 1000 * 1000)
+    latest = epoch_minute_as_utc(df["epoch_minute"].iat[-1]) if len(df) else None
+    result = {
+        "schema_version": 3,
+        "tenant_id": tenant_id,
+        "endpoint": endpoint_name,
+        "latest_observed_at": utc_timestamp(latest) if latest is not None else None,
+        "generated_at": utc_timestamp(generated_at),
+        "predicted_spike_at": None,
+        "confidence": "none",
+        "method": "none",
+        "current_baseline": None,
+        "reason": None,
+    }
+
+    if latest is not None and latest > generated_at:
+        result["reason"] = "future_observations"
+    elif latest is not None and generated_at - latest > MAX_OBSERVATION_AGE:
+        result["reason"] = "stale_observations"
+    elif len(df) < 5:
+        result.update(confidence="low", reason="insufficient_history")
     else:
         baseline = df["request_count"].tail(15).mean()
         spike_minute = find_next_rush(df)
@@ -92,20 +148,15 @@ def run_forecast(csv_path):
                     method = "trend"
                     break
 
-        spike_at = None
+        result["current_baseline"] = round(float(baseline), 1)
         if spike_minute is not None:
-            midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-            spike_at = (midnight + timedelta(minutes=spike_minute)).isoformat()
-
-        result = {
-            "tenant_id": tenant_id,
-            "endpoint": endpoint_name,
-            "predicted_spike_at": spike_at,
-            "confidence": "high" if method == "rhythm" else "low" if method == "trend" else "none",
-            "method": method if method is not None else "none",
-            "current_baseline": round(baseline, 1),
-            "generated_at": datetime.now().isoformat()
-        }
+            result.update(
+                predicted_spike_at=utc_timestamp(epoch_minute_as_utc(spike_minute)),
+                confidence="high" if method == "rhythm" else "low",
+                method=method,
+            )
+        else:
+            result["reason"] = "no_spike"
 
     output = csv_path.with_name(digest + "-forecast.json")
     with tempfile.NamedTemporaryFile(dir=csv_path.parent, suffix=".tmp", mode="w",
@@ -121,7 +172,7 @@ def run_forecast(csv_path):
 
 
 def run_all_exports():
-    for path in (Path(SCRIPT_DIR) / "v2").glob("*-export.csv"):
+    for path in (Path(SCRIPT_DIR) / "v3").glob("*-export.csv"):
         if not re.fullmatch(r"[0-9a-f]{64}-export\.csv", path.name) or path.is_symlink():
             continue
         try:
