@@ -1,19 +1,40 @@
 # Phase 4 measurement harness
 
-Task 4.4 covers implementation and synthetic verification only. **Obtain mentor approval before Task 4.5 preflight, image preparation, infrastructure creation or load generation.** Obtain separate approval for the official plan after reviewing pilot evidence. No result is included here.
+The [December 2026 report](../results/phase-4/p4-20261230T182408Z-6a1e5a3c-96852ca66186/README.md) covers the completed nine-run experiment. Obtain separate approval before new image preparation, infrastructure creation or load generation.
+
+## Verify the published results offline
+
+From the repository root, use Python 3.11 or later. This command reads only the published package. It needs no Docker, private evidence, credentials, network or third-party packages.
+
+```sh
+python -B benchmarks/phase4/publication/verify_results.py benchmarks/results/phase-4/p4-20261230T182408Z-6a1e5a3c-96852ca66186
+```
+
+The [verifier](publication/verify_results.py) checks the 11 export and 13 publication checksum entries, reconstructs the schedule, recalculates 81 nearest-rank percentiles and checks tenant counters, activation records, ranges and paired changes. Keep the generated JSON bytes intact. SHA-256 detects changes relative to a trusted inventory but cannot authenticate its author.
+
+The public files contain normalized requests, selected counters and relative event times. Setup counts, original receipt validation, service observations and response checks rely on the original collection and private audit. Public verification cannot establish continuous service health or identify which write supplied any particular hit. The private preparation switches are unnecessary for readers. Running the export command below creates another output directory and is separate from verification.
 
 ## Offline checks
 
 From D:\VeloCache in Windows PowerShell, use Python 3.11 or later. The harness uses the standard library. Run the Java and two historical Python suites separately as described in AGENTS.md.
 
 ```powershell
-python -m unittest discover -s benchmarks/phase4 -p "test*.py" -v
+# Measurement harness
+python -B -m unittest discover -s benchmarks/phase4 -p "test*.py" -v
+
+# Scheduling
+python -B -m unittest discover -s benchmarks/phase4/scheduling -p "test*.py" -v
+
+# Publication verifier (disposable fixtures using the repository workload)
+python -B -m unittest discover -s benchmarks/phase4/publication -p "test*.py" -v
+
+# JavaScript workload syntax and regression tests
 Get-Content benchmarks/phase4/workload.js -Raw | node --input-type=module --check
 node --check benchmarks/phase4/test_workload.js
 node --experimental-vm-modules --test benchmarks/phase4/test_workload.js
 ```
 
-The Node tests load the production workload module with mocked k6 APIs, clock and HTTP. Use a Node version with the test runner and VM modules. Actual k6 scheduling, container resource enforcement, startup timing, bind permissions, power loss and forecast production still need live validation.
+The Node tests load the production workload module with mocked k6 APIs, clock and HTTP. Use a Node version with the test runner and VM modules. These tests cannot establish live scheduling, resource enforcement, startup timing, bind permissions, power-loss recovery or forecast production.
 
 ## Windows 11 preflight for a future approved session
 
