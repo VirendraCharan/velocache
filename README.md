@@ -36,9 +36,11 @@ PostgreSQL 17 replaces MySQL as the active history database. Compose supplies `P
 
 Every 30 seconds the exporter scans `velocache:traffic-v2:<tenantHex>:<endpointHex>`. Each component is lowercase hex of its exact UTF-8 bytes. The endpoint is the **request URI** (for example `/api/data`), independent of query parameters and posted history values. Redis trims the 15-minute window on writes.
 
-Java and Python share `forecaster/v2/`. Each pair has a `<digest>-export.csv` and `<digest>-forecast.json`. The digest is lowercase SHA-256 hex over the tenant and URI in order, each prefixed by its UTF-8 byte length as an unsigned 32-bit big-endian integer. The first CSV record carries `v2` and both quoted identifiers, followed by `minute,request_count`. Python checks the identity before forecasting. Java checks forecast identity against the filename and the dashboard checks the requested pair.
+Java and Python share `forecaster/v3/`. Each pair has a `<digest>-export.csv` and `<digest>-forecast.json`. The digest is lowercase SHA-256 hex over the tenant and URI in order, each prefixed by its UTF-8 byte length as an unsigned 32-bit big-endian integer. The CSV starts with `v3` and both quoted identifiers, followed by `epoch_minute,request_count`. Forecast JSON carries `schema_version: 3` and UTC timestamps with millisecond precision and a `Z` suffix. Python checks the export identity before forecasting. Java checks forecast identity against the filename and the dashboard checks the requested pair.
 
-The worker and warmer poll every 30 seconds. Only high-confidence forecasts for `/api/data` generated within the last 15 minutes with a spike in the next 60 seconds qualify. Legacy `velocache:traffic:` keys and root-level exports and forecasts are ignored and preserved. New telemetry rebuilds history without guessing ambiguous legacy identities. The shared directory must support same-directory replacement. Java skips publication if atomic replacement fails.
+The worker and warmer poll every 30 seconds. Warming requires a high-confidence rhythm forecast for `/api/data`, a spike strictly in the future and at most 60 seconds away, and generation and latest observation ages of at most 15 minutes. The observation age starts at the bucket boundary. Keep v2 and root-level forecast files in place. V3 readers reject legacy schemas. Java skips publication if atomic replacement fails.
+
+Compose mounts `./forecaster` read-write at `/app/forecaster` in both containers. The worker uses the `v3` directory beside its scripts. If you override Java’s `velocache.forecast-directory` (or `VELOCACHE_FORECAST_DIRECTORY`), point it at that same shared v3 data directory. Pass ordinary files through the mount since the Java readers reject symlinked forecast files.
 
 ## What you can see
 
@@ -77,6 +79,8 @@ Use a **new disposable PostgreSQL 17 container** with local `psql -U postgres` a
 4. On the same data run the Java command with `2 1`, then `2 0` to check repeat migration. Analyze each table again. Repeat the PowerShell command with `-Phase indexed`. Compare the phase summaries and raw plans for identical result counts. Each phase runs four pairs per database, three warmups and ten measurements per pair. The phase flag selects the output location only.
 
 ## Phase 4 cache benchmark
+
+The published Phase 4 measurements used the previous minute-of-day forecast implementation. Future runs of the executable benchmark harness use the v3 forecast contract.
 
 I compared cache-disabled, cache-aside and predictive warming using k6, three synthetic tenants and a simulated 200 ms origin. Each strategy ran three times, with the execution order rotated between rounds.
 
@@ -158,6 +162,6 @@ For local simulator use only, set `VELOCACHE_DEV_TOKEN_SECRET` in `.env` and ena
 ## Known limitations
 
 - Single-flight coordination applies within one JVM. Warming can overlap an origin load. Metrics reset on restart.
-- Forecasts use today's date and omit empty minutes. Midnight boundaries, polling delays and stale traffic keys can affect predictions.
+- Forecasts omit empty minutes. Polling delays and partially populated buckets can affect predictions.
 - Redis stores one entry per tracked request. Cache and rate-limit keys still use raw colon delimiters. Identifier boundaries and resource limits need further review.
 - The origin and demo traffic are simulated. Public deployment remains pending.

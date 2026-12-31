@@ -10,6 +10,7 @@ from analysis import (CFG, CYCLE, TRAIN, END, MODES, DIAGNOSTICS, HISTORY, HTTP_
                       WAKE_LIMIT, counters, evaluate, read_raw, require, stamp)
 
 SERVICES = ("app", "forecaster", "collector", "k6", "postgres", "redis")
+FORECAST_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 REQUIRED = {"manifest.json", "ownership.json", "runtime.json", "samples/k6-raw.ndjson", "counters/start.json",
             "counters/end.json", "counters/events.json", "counters/history.ndjson",
             "validation.json", "data-samples.ndjson", "session.json"} | {s + ".log" for s in SERVICES}
@@ -62,6 +63,11 @@ def safe_log(text, secrets):
                      else line for line in text.splitlines())
 
 
+def forecast_stamp(value):
+    require(isinstance(value, str) and FORECAST_TIMESTAMP.fullmatch(value), "noncanonical forecast timestamp")
+    return stamp(value)
+
+
 def forecast_activity(path, meta, start, end):
     ids = meta["tenants"]
     epoch = meta["epochMs"] / 1000
@@ -106,11 +112,18 @@ def forecast_activity(path, meta, start, end):
             for data in row["forecasts"]:
                 t = data["tenant_id"]
                 require(t in ids and data["endpoint"] == "/api/data", "forecast scope")
+                require(type(data.get("schema_version")) is int and data["schema_version"] == 3,
+                        "unsupported forecast schema")
+                generated = forecast_stamp(data["generated_at"]) / 1000
+                observed_at = data["latest_observed_at"]
+                if observed_at is not None:
+                    forecast_stamp(observed_at)
+                predicted_at = data["predicted_spike_at"]
+                spike = forecast_stamp(predicted_at) / 1000 if predicted_at is not None else None
                 seen.add(t)
                 if data.get("method") != "rhythm" or data["confidence"] != "high":
                     continue
-                generated = stamp(data["generated_at"] + "Z") / 1000
-                spike = stamp(data["predicted_spike_at"] + "Z") / 1000
+                require(spike is not None, "missing rhythm spike")
                 if epoch + TRAIN <= spike < epoch + END and generated < spike:
                     opportunities[t].setdefault(spike, []).append(generated)
     require(next(expected, None) is None, "missing collection intervals")

@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
-PROTOCOL = 2
+# Protocol 3 reads v3 forecast evidence. Use the original harness for protocol 2 attempts.
+PROTOCOL = 3
 CFG = json.loads(Path(__file__).with_name("workload.json").read_text())
 MODES = ("cache-disabled", "cache-aside", "predictive-warming")
 SOURCES = ("REQUEST_BYPASS", "REQUEST_CACHE_ASIDE", "REQUEST_OUTAGE", "PREDICTIVE")

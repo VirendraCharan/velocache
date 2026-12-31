@@ -14,7 +14,7 @@ public class TelemetryExportService {
     private final Path directory;
 
     public TelemetryExportService(TenantTrafficService trafficService,
-            @Value("${velocache.forecast-directory:forecaster/v2}") Path directory) {
+            @Value("${velocache.forecast-directory:forecaster/v3}") Path directory) {
         this.trafficService = trafficService;
         this.directory = directory;
     }
@@ -24,14 +24,14 @@ public class TelemetryExportService {
     }
 
     public void exportToCsv(ForecastFileIdentity identity) throws IOException {
-        var counts = trafficService.getCountsByMinute(identity.tenant(), identity.endpoint());
+        var counts = trafficService.getCountsByEpochMinute(identity.tenant(), identity.endpoint());
         Files.createDirectories(directory);
         Path target = directory.resolve(identity.digest() + "-export.csv");
         Path temp = Files.createTempFile(directory, "export-", ".tmp");
         try {
             try (var writer = Files.newBufferedWriter(temp)) {
-                writer.write("v2," + quote(identity.tenant()) + "," + quote(identity.endpoint()) + "\n");
-                writer.write("minute,request_count\n");
+                writer.write("v3," + quote(identity.tenant()) + "," + quote(identity.endpoint()) + "\n");
+                writer.write("epoch_minute,request_count\n");
                 for (var entry : counts.entrySet()) {
                     writer.write(entry.getKey() + "," + entry.getValue() + "\n");
                 }

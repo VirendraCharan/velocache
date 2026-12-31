@@ -58,15 +58,15 @@ services:
       VELOCACHE_WARMING_ENABLED: ${VC_WARM:?}
       VELOCACHE_BENCHMARK_ENABLED: "true"
       VELOCACHE_BENCHMARK_TENANTS: ${VC_TENANTS:?}
-      VELOCACHE_FORECAST_DIRECTORY: /app/forecaster/v2
-    volumes: ["forecast:/app/forecaster/v2"]
+      VELOCACHE_FORECAST_DIRECTORY: /app/forecaster/v3
+    volumes: ["forecast:/app/forecaster/v3"]
   forecaster:
     <<: *common
     image: ${VC_FORECASTER:?}
     cpus: 1.0
     mem_limit: 1024m
     environment: {TZ: UTC}
-    volumes: ["forecast:/app/forecaster/v2"]
+    volumes: ["forecast:/app/forecaster/v3"]
   collector:
     <<: *common
     image: ${VC_COLLECTOR:?}

@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 COMPOSE = HERE / "compose.benchmark.yml"
 VOLUMES = {"pg", "rd", "forecast"}
+FORECAST_DIRECTORY = "/app/forecaster/v3"
 MEMORY = dict(app=1536, redis=256, postgres=512, forecaster=1024, collector=256, k6=768)
 CPUS = dict(app=2, redis=0.5, postgres=1, forecaster=1, collector=0.5, k6=1)
 
@@ -103,9 +104,11 @@ def validate_config(config, project, paths, images):
                     and not resource.get("driver_opts") and resource["labels"]["vc4.attempt"] == project,
                     "unsafe shared resource")
     require(config["networks"]["isolated"]["internal"], "network must be internal")
+    require(config["services"]["app"].get("environment", {}).get("VELOCACHE_FORECAST_DIRECTORY")
+            == FORECAST_DIRECTORY, "unexpected forecast directory")
     allowed = {
         "postgres": {"/var/lib/postgresql/data": "pg"}, "redis": {"/data": "rd"},
-        "app": {"/app/forecaster/v2": "forecast"}, "forecaster": {"/app/forecaster/v2": "forecast"},
+        "app": {FORECAST_DIRECTORY: "forecast"}, "forecaster": {FORECAST_DIRECTORY: "forecast"},
         "collector": {"/forecast": "forecast", "/evidence": paths / "counters"},
         "k6": {"/evidence": paths / "samples"}}
     for name, files in (("collector", ("collector.py", "analysis.py", "workload.json")),
@@ -119,6 +122,7 @@ def validate_config(config, project, paths, images):
                 "unsafe service")
         for mount in service["volumes"]:
             target = mount["target"]
+            require(target in allowed[name], "unexpected mount target")
             expected = allowed[name].pop(target)
             read_only = target.startswith("/harness/") or (name == "collector" and target == "/forecast")
             require(mount.get("read_only", False) is read_only, "unexpected mount access")

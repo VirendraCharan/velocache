@@ -1,21 +1,15 @@
 package com.velocache.middleware.dto;
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.annotation.JsonProperty;
-import lombok.Data;
+import java.time.Instant;
 
-@Data
-@JsonIgnoreProperties(ignoreUnknown = true)
-public class ForecastData {
-    @JsonProperty("tenant_id")
-    private String tenantId;
-    private String endpoint;
-    @JsonProperty("predicted_spike_at")
-    private String predictedSpikeAt;
-    private String confidence;
-    @JsonProperty("current_baseline")
-    private Double currentBaseline;
-    @JsonProperty("generated_at")
-    private String generatedAt;
-    private String reason;
+public record ForecastData(
+        String tenantId,
+        String endpoint,
+        Instant generatedAt,
+        Instant latestObservedAt,
+        Instant predictedSpikeAt,
+        String confidence,
+        String method,
+        Double currentBaseline
+) {
 }

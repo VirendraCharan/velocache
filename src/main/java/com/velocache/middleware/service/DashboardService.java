@@ -9,7 +9,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.File;
-import java.time.LocalDateTime;
+import java.time.Instant;
+import java.time.Clock;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,9 +25,14 @@ public class DashboardService {
     private TenantTrafficService tenantTrafficService;
     @Autowired
     private ObjectMapper objectMapper;
+    @Autowired
+    private ForecastContract forecastContract;
+    @Autowired
+    private Clock clock;
 
-    @org.springframework.beans.factory.annotation.Value("${velocache.forecast-directory:forecaster/v2}")
+    @org.springframework.beans.factory.annotation.Value("${velocache.forecast-directory:forecaster/v3}")
     private File forecastDirectory;
+    private static final DateTimeFormatter MINUTE_LABEL = DateTimeFormatter.ofPattern("HH:mm");
 
     private long readCounter(String name, String tenant) {
         Counter counter = meterRegistry.find(name).tag("tenant", tenant).counter();
@@ -53,14 +60,17 @@ public class DashboardService {
     }
 
     public List<TrafficPointDto> getTrafficSeries(String tenantId, String endpoint, int minutes) {
-        Map<Integer, Integer> counts = tenantTrafficService.getCountsByMinute(tenantId, endpoint);
-        LocalDateTime now = LocalDateTime.now();
+        return trafficSeries(tenantId, endpoint, minutes, epochMinute(clock.instant()), ZoneId.systemDefault());
+    }
+
+    private List<TrafficPointDto> trafficSeries(String tenantId, String endpoint, int minutes,
+                                                long currentMinute, ZoneId displayZone) {
+        Map<Long, Integer> counts = tenantTrafficService.getCountsByEpochMinute(tenantId, endpoint);
         List<TrafficPointDto> series = new ArrayList<>();
         for (int i = minutes - 1; i >= 0; i--) {
-            LocalDateTime t = now.minusMinutes(i);
-            int minuteOfDay = t.getHour() * 60 + t.getMinute();
-            String label = String.format("%02d:%02d", t.getHour(), t.getMinute());
-            series.add(new TrafficPointDto(label, counts.getOrDefault(minuteOfDay, 0)));
+            long epochMinute = currentMinute - i;
+            String label = minuteLabel(epochMinute, displayZone);
+            series.add(new TrafficPointDto(label, counts.getOrDefault(epochMinute, 0)));
         }
         return series;
     }
@@ -69,10 +79,7 @@ public class DashboardService {
         try {
             var expected = new ForecastFileIdentity(tenantId, endpoint);
             File file = new File(forecastDirectory, expected.forecastName());
-            if (!file.isFile() || !file.getCanonicalFile().getName().equals(expected.forecastName())) {
-                return null;
-            }
-            ForecastData data = objectMapper.readValue(file, ForecastData.class);
+            ForecastData data = forecastContract.read(file);
             return expected.equals(ForecastFileIdentity.from(data)) ? data : null;
         } catch (Exception e) {
             return null;
@@ -80,35 +87,41 @@ public class DashboardService {
     }
 
     public ForecastStatusDto getForecastStatus(String tenantId, String endpoint) {
+        return forecastStatus(tenantId, endpoint, clock.instant(), ZoneId.systemDefault());
+    }
+
+    private ForecastStatusDto forecastStatus(String tenantId, String endpoint, Instant now, ZoneId displayZone) {
         ForecastData forecast = readForecast(tenantId, endpoint);
         if (forecast == null) {
             return new ForecastStatusDto("missing", null, null, null);
         }
-        try {
-            LocalDateTime generatedAt = LocalDateTime.parse(forecast.getGeneratedAt());
-            String status = generatedAt.isBefore(LocalDateTime.now().minusMinutes(15)) ? "stale" : "ok";
-            String minute = null;
-            if ("ok".equals(status) && forecast.getPredictedSpikeAt() != null) {
-                try {
-                    minute = LocalDateTime.parse(forecast.getPredictedSpikeAt())
-                            .format(DateTimeFormatter.ofPattern("HH:mm"));
-                } catch (Exception e) {
-                    minute = null;
-                }
-            }
-            return new ForecastStatusDto(status, forecast.getConfidence(), minute, forecast.getCurrentBaseline());
-        } catch (Exception e) {
+        var freshness = forecastContract.freshness(forecast, now);
+        if (freshness == ForecastContract.Freshness.INVALID) {
             return new ForecastStatusDto("missing", null, null, null);
         }
+        boolean stale = freshness == ForecastContract.Freshness.STALE;
+        Instant spikeAt = forecast.predictedSpikeAt();
+        String minute = !stale && spikeAt != null && spikeAt.isAfter(now)
+                ? MINUTE_LABEL.format(spikeAt.atZone(displayZone)) : null;
+        return new ForecastStatusDto(stale ? "stale" : "ok", forecast.confidence(), minute, forecast.currentBaseline());
     }
 
     public ForecastOverlayDto getOverlay(String tenantId, String endpoint, int minutes) {
-        List<TrafficPointDto> series = getTrafficSeries(tenantId, endpoint, minutes);
-        LocalDateTime now = LocalDateTime.now();
+        Instant now = clock.instant();
+        long currentMinute = epochMinute(now);
+        ZoneId displayZone = ZoneId.systemDefault();
+        List<TrafficPointDto> series = trafficSeries(tenantId, endpoint, minutes, currentMinute, displayZone);
         for (int i = 1; i <= 10; i++) {
-            LocalDateTime t = now.plusMinutes(i);
-            series.add(new TrafficPointDto(String.format("%02d:%02d", t.getHour(), t.getMinute()), null));
+            series.add(new TrafficPointDto(minuteLabel(currentMinute + i, displayZone), null));
         }
-        return new ForecastOverlayDto(series, getForecastStatus(tenantId, endpoint));
+        return new ForecastOverlayDto(series, forecastStatus(tenantId, endpoint, now, displayZone));
+    }
+
+    private static long epochMinute(Instant instant) {
+        return Math.floorDiv(instant.getEpochSecond(), 60);
+    }
+
+    private static String minuteLabel(long epochMinute, ZoneId displayZone) {
+        return MINUTE_LABEL.format(Instant.ofEpochSecond(epochMinute * 60).atZone(displayZone));
     }
 }
