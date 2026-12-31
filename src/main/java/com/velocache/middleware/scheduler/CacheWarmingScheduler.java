@@ -1,6 +1,8 @@
 package com.velocache.middleware.scheduler;
 
 import com.velocache.middleware.dto.ForecastData;
+import com.velocache.middleware.service.BenchmarkMetrics;
+import com.velocache.middleware.service.OriginSource;
 import com.velocache.middleware.service.WarmingEventLog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,6 +23,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Component
 public class CacheWarmingScheduler {
+    @Autowired
+    private BenchmarkMetrics metrics;
     @Autowired
     private ObjectMapper objectMapper;
     @Autowired
@@ -107,9 +111,17 @@ public class CacheWarmingScheduler {
         }
     }
     private void warm(String tenantId, String endpoint) {
-        String key = cacheKeyBuilder.build(tenantId, endpoint);
-        String value = originService.fetch(tenantId, endpoint);
-        stringRedisTemplate.opsForValue().set(key, value, cacheKeyBuilder.shelfLife());
+        metrics.warmingStarted(tenantId);
+        boolean written = false;
+        String key;
+        try {
+            key = cacheKeyBuilder.build(tenantId, endpoint);
+            String value = originService.fetch(tenantId, endpoint, OriginSource.PREDICTIVE);
+            stringRedisTemplate.opsForValue().set(key, value, cacheKeyBuilder.shelfLife());
+            written = true;
+        } finally {
+            metrics.warmingFinished(tenantId, written);
+        }
         logger.info("WARMED key={}", key);
         warmingEventLog.record(tenantId, endpoint, "predicted");
     }

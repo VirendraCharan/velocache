@@ -1,5 +1,7 @@
 package com.velocache.middleware.service;
 
+import com.velocache.middleware.dto.BenchmarkMetricsSnapshot.Cache;
+import com.velocache.middleware.dto.BenchmarkMetricsSnapshot.Origin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -70,7 +72,7 @@ class CacheAsideServiceSingleFlightTest {
 
         assertEquals("cached-value", service.getOrLoad(TENANT, ENDPOINT));
 
-        verify(origin, never()).fetch(TENANT, ENDPOINT);
+        verify(origin, never()).fetch(eq(TENANT), eq(ENDPOINT), any());
         verify(traffic).recordCacheHit(TENANT);
     }
 
@@ -92,7 +94,7 @@ class CacheAsideServiceSingleFlightTest {
             }
             return null;
         });
-        when(origin.fetch(TENANT, ENDPOINT)).thenAnswer(invocation -> {
+        when(origin.fetch(TENANT, ENDPOINT, OriginSource.REQUEST_CACHE_ASIDE)).thenAnswer(invocation -> {
             originCalls.incrementAndGet();
             originEntered.countDown();
             assertTrue(releaseOrigin.await(2, TimeUnit.SECONDS));
@@ -146,7 +148,7 @@ class CacheAsideServiceSingleFlightTest {
             }
             return null;
         });
-        when(origin.fetch(TENANT, ENDPOINT)).thenAnswer(invocation -> {
+        when(origin.fetch(TENANT, ENDPOINT, OriginSource.REQUEST_CACHE_ASIDE)).thenAnswer(invocation -> {
             originCalls.incrementAndGet();
             leaderThread.set(Thread.currentThread());
             originEntered.countDown();
@@ -202,13 +204,13 @@ class CacheAsideServiceSingleFlightTest {
         CountDownLatch releaseBlockedOrigin = new CountDownLatch(1);
         AtomicInteger originCalls = new AtomicInteger();
         when(values.get(anyString())).thenReturn(null);
-        when(origin.fetch(TENANT, ENDPOINT)).thenAnswer(invocation -> {
+        when(origin.fetch(TENANT, ENDPOINT, OriginSource.REQUEST_CACHE_ASIDE)).thenAnswer(invocation -> {
             originCalls.incrementAndGet();
             blockedOriginEntered.countDown();
             assertTrue(releaseBlockedOrigin.await(5, TimeUnit.SECONDS));
             return "blocked-value";
         });
-        when(origin.fetch(TENANT, otherEndpoint)).thenAnswer(invocation -> {
+        when(origin.fetch(TENANT, otherEndpoint, OriginSource.REQUEST_CACHE_ASIDE)).thenAnswer(invocation -> {
             originCalls.incrementAndGet();
             return "other-value";
         });
@@ -239,7 +241,7 @@ class CacheAsideServiceSingleFlightTest {
         CountDownLatch releaseOrigins = new CountDownLatch(1);
         AtomicInteger originCalls = new AtomicInteger();
         when(values.get(anyString())).thenReturn(null);
-        when(origin.fetch(anyString(), eq(ENDPOINT))).thenAnswer(invocation -> {
+        when(origin.fetch(anyString(), eq(ENDPOINT), eq(OriginSource.REQUEST_CACHE_ASIDE))).thenAnswer(invocation -> {
             String tenant = invocation.getArgument(0);
             originCalls.incrementAndGet();
             originsEntered.countDown();
@@ -271,7 +273,7 @@ class CacheAsideServiceSingleFlightTest {
         assertEquals("warmed-value", service.getOrLoad(TENANT, ENDPOINT));
 
         verify(values, org.mockito.Mockito.times(2)).get(KEY);
-        verify(origin, never()).fetch(TENANT, ENDPOINT);
+        verify(origin, never()).fetch(eq(TENANT), eq(ENDPOINT), any());
     }
 
     @Test
@@ -292,7 +294,7 @@ class CacheAsideServiceSingleFlightTest {
             }
             return null;
         });
-        when(origin.fetch(TENANT, ENDPOINT)).thenAnswer(invocation -> {
+        when(origin.fetch(TENANT, ENDPOINT, OriginSource.REQUEST_CACHE_ASIDE)).thenAnswer(invocation -> {
             if (originCalls.incrementAndGet() == 1) {
                 originEntered.countDown();
                 assertTrue(releaseOrigin.await(2, TimeUnit.SECONDS));
@@ -328,7 +330,7 @@ class CacheAsideServiceSingleFlightTest {
     @Test
     void redisWriteFailureStillReturnsOriginResponse() {
         when(values.get(KEY)).thenReturn(null);
-        when(origin.fetch(TENANT, ENDPOINT)).thenReturn("origin-value");
+        when(origin.fetch(TENANT, ENDPOINT, OriginSource.REQUEST_CACHE_ASIDE)).thenReturn("origin-value");
         org.mockito.Mockito.doThrow(new IllegalStateException("redis write failed"))
                 .when(values).set(eq(KEY), eq("origin-value"), any(Duration.class));
 
@@ -338,11 +340,11 @@ class CacheAsideServiceSingleFlightTest {
 
     @Test
     void benchmarkBypassStillCallsOriginWithoutReadingOrWritingCache() {
-        when(origin.fetch(TENANT, ENDPOINT)).thenReturn("bypass-value");
+        when(origin.fetch(TENANT, ENDPOINT, OriginSource.REQUEST_BYPASS)).thenReturn("bypass-value");
 
         assertEquals("bypass-value", service.getOrLoad(TENANT, ENDPOINT, true));
 
-        verify(origin).fetch(TENANT, ENDPOINT);
+        verify(origin).fetch(TENANT, ENDPOINT, OriginSource.REQUEST_BYPASS);
         verify(values, never()).get(anyString());
         verify(values, never()).set(anyString(), anyString(), any(Duration.class));
         verify(traffic).recordCacheMiss(TENANT);
@@ -351,11 +353,11 @@ class CacheAsideServiceSingleFlightTest {
     @Test
     void simulatedRedisOutageStillCallsOriginWithoutReadingOrWritingCache() {
         when(outage.isOutage(TENANT)).thenReturn(true);
-        when(origin.fetch(TENANT, ENDPOINT)).thenReturn("outage-value");
+        when(origin.fetch(TENANT, ENDPOINT, OriginSource.REQUEST_OUTAGE)).thenReturn("outage-value");
 
         assertEquals("outage-value", service.getOrLoad(TENANT, ENDPOINT));
 
-        verify(origin).fetch(TENANT, ENDPOINT);
+        verify(origin).fetch(TENANT, ENDPOINT, OriginSource.REQUEST_OUTAGE);
         verify(values, never()).get(anyString());
         verify(values, never()).set(anyString(), anyString(), any(Duration.class));
         verify(traffic).recordCacheMiss(TENANT);
@@ -380,7 +382,7 @@ class CacheAsideServiceSingleFlightTest {
             }
             return null;
         });
-        when(origin.fetch(TENANT, ENDPOINT)).thenAnswer(invocation -> {
+        when(origin.fetch(TENANT, ENDPOINT, OriginSource.REQUEST_CACHE_ASIDE)).thenAnswer(invocation -> {
             originCalls.incrementAndGet();
             originEntered.countDown();
             assertTrue(releaseOrigin.await(2, TimeUnit.SECONDS));
@@ -422,6 +424,80 @@ class CacheAsideServiceSingleFlightTest {
             releaseOrigin.countDown();
             executor.shutdownNow();
             assertTrue(executor.awaitTermination(2, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void bothCacheHitPathsLeaveRealOriginCountersEmpty() {
+        var metrics = new BenchmarkMetrics(true, TENANT);
+        ReflectionTestUtils.setField(service, "originService", new OriginService(metrics));
+        when(values.get(KEY)).thenReturn("initial", null, "second");
+        assertEquals("initial", service.getOrLoad(TENANT, ENDPOINT));
+        assertEquals("second", service.getOrLoad(TENANT, ENDPOINT));
+        metrics.snapshot(TENANT, false, new Cache(1, 1)).origin().values()
+                .forEach(count -> assertEquals(0, count.attempts()));
+    }
+
+    @Test
+    void bypassOutageAndFailedRedisWriteClassifyActualFetches() {
+        var metrics = new BenchmarkMetrics(true, TENANT);
+        ReflectionTestUtils.setField(service, "originService", new OriginService(metrics));
+        when(outage.isOutage(TENANT)).thenReturn(true, false);
+        org.mockito.Mockito.doThrow(new IllegalStateException()).when(values)
+                .set(eq(KEY), anyString(), any(Duration.class));
+        String expected = "origin-data-for-" + TENANT + ENDPOINT;
+        assertEquals(expected, service.getOrLoad(TENANT, ENDPOINT, true));
+        assertEquals(expected, service.getOrLoad(TENANT, ENDPOINT));
+        assertEquals(expected, service.getOrLoad(TENANT, ENDPOINT));
+        verify(values).set(eq(KEY), eq(expected), any(Duration.class));
+        var counts = metrics.snapshot(TENANT, false, new Cache(0, 3)).origin();
+        for (var source : List.of(OriginSource.REQUEST_BYPASS, OriginSource.REQUEST_OUTAGE,
+                OriginSource.REQUEST_CACHE_ASIDE)) {
+            assertEquals(new Origin(1, 1, 0, 0), counts.get(source));
+        }
+        assertEquals(0, counts.get(OriginSource.PREDICTIVE).attempts());
+    }
+
+    @Test
+    void waitingFollowerSharesOneMeasuredOriginCompletion() throws Exception {
+        var metrics = new BenchmarkMetrics(true, TENANT);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var real = new OriginService(metrics) {
+            @Override String simulateFetch(String tenant, String endpoint) {
+                entered.countDown();
+                try {
+                    assertTrue(release.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(e);
+                }
+                return super.simulateFetch(tenant, endpoint);
+            }
+        };
+        ReflectionTestUtils.setField(service, "originService", real);
+        var pool = Executors.newFixedThreadPool(2);
+        var followerThread = new AtomicReference<Thread>();
+        try {
+            var leader = pool.submit(() -> service.getOrLoad(TENANT, ENDPOINT));
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            var follower = pool.submit(() -> {
+                followerThread.set(Thread.currentThread());
+                return service.getOrLoad(TENANT, ENDPOINT);
+            });
+            awaitWaiting(followerThread);
+            assertTrue(isWaitingInsideCompletableFutureGet(followerThread.get()));
+            var source = OriginSource.REQUEST_CACHE_ASIDE;
+            assertEquals(new Origin(1, 0, 0, 1), metrics.snapshot(TENANT, false, new Cache(0, 2)).origin().get(source));
+            release.countDown();
+            assertEquals("origin-data-for-" + TENANT + ENDPOINT, leader.get(5, TimeUnit.SECONDS));
+            assertEquals(leader.get(5, TimeUnit.SECONDS), follower.get(5, TimeUnit.SECONDS));
+            assertEquals(new Origin(1, 1, 0, 0), metrics.snapshot(TENANT, false, new Cache(0, 2)).origin().get(source));
+            verify(traffic, times(2)).recordCacheMiss(TENANT);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS));
         }
     }
 

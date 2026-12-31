@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "tenants": 3,
+  "trainingCycles": 2,
+  "measuredCycles": 3,
+  "segments": [
+    {"name": "quietA", "seconds": 120, "perMinute": 6},
+    {"name": "burst", "seconds": 120, "perMinute": 60},
+    {"name": "quietB", "seconds": 60, "perMinute": 6}
+  ],
+  "vus": 6,
+  "timeoutSeconds": 5,
+  "drainSeconds": 10,
+  "maxSkewMs": 1000
+}

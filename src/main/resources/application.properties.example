@@ -26,3 +26,9 @@ velocache.ops-key=CHANGE_ME
 # velocache.cors.allowed-origin=http://localhost:5173
 # Key that signs login tokens. At least 32 characters or the app refuses to start. If left unset, a random key is used and every restart invalidates all tokens.
 # velocache.jwt-secret=
+
+# Isolated measurements only. The snapshot route requires X-Ops-Key.
+# When enabled, supply 1-16 unique, case-sensitive comma-separated IDs without spaces.
+# Each ID is 1-64 ASCII letters, digits, underscores or hyphens, starting with a letter or digit.
+# velocache.benchmark.enabled=false
+# velocache.benchmark.tenants=bench-a,bench-b,bench-c

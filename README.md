@@ -76,6 +76,28 @@ Use a **new disposable PostgreSQL 17 container** with local `psql -U postgres` a
 
 4. On the same data run the Java command with `2 1`, then `2 0` to check repeat migration. Analyze each table again. Repeat the PowerShell command with `-Phase indexed`. Compare the phase summaries and raw plans for identical result counts. Each phase runs four pairs per database, three warmups and ten measurements per pair. The phase flag selects the output location only.
 
+## Phase 4 cache benchmark
+
+I compared cache-disabled, cache-aside and predictive warming using k6, three synthetic tenants and a simulated 200 ms origin. Each strategy ran three times, with the execution order rotated between rounds.
+
+All 18,630 workload requests succeeded, with no dropped iterations. The average offered load was 1.38 requests per second. Separately, 88 token requests failed during setup before all nine runs acquired their tokens.
+
+| Measured median across three runs | Disabled | Cache-aside | Predictive |
+|---|---:|---:|---:|
+| P50 | 208.09 ms | 7.72 ms | 7.76 ms |
+| P95 | 211.41 ms | 12.29 ms | 11.77 ms |
+| Burst-entry P99 | 215.83 ms | 215.16 ms | 14.41 ms |
+| Request-triggered origin calls | 1,242 | 22 | 17 |
+| Total origin calls | 1,242 | 22 | 26 |
+
+Cache-aside provided most of the latency improvement. Compared with cache-aside, predictive warming reduced burst-entry P95 by 10.1% and P99 by 92.7% using median round-paired changes. It also increased total origin calls by 21.7%.
+
+Each burst-entry P99 represents the slowest of 90 requests. These results describe a controlled periodic workload on one laptop.
+
+[Full benchmark report, individual runs and verification instructions](benchmarks/results/phase-4/p4-20261230T182408Z-6a1e5a3c-96852ca66186/README.md)
+
+I used AI coding assistants during development, testing and benchmark analysis. The benchmark report includes the measured results and their limitations.
+
 ## Historical HTTP cache benchmark
 
 November 2026 measurements used a simulated 200 ms origin on one laptop. These predate the PostgreSQL cutover. Each configuration ran three times with synthetic traffic.
@@ -97,6 +119,8 @@ Across the three predictive-warming runs, 5 warming events were observed. These 
 - Fewer than 5 populated minute buckets yield `low` with `insufficient_history`.
 
 ## Tests and development
+
+On pushes to `main` and pull requests targeting `main`, [GitHub Actions](.github/workflows/ci.yml) runs two jobs on Ubuntu 24.04. The Java 21 job checks Docker availability and runs Maven tests with Testcontainers. The Python 3.11 job runs the simulator and forecaster suites separately.
 
 Java 21 integration tests use disposable PostgreSQL and Redis Testcontainers. Docker must be available. For Python use an isolated environment with `requests` and the packages in `forecaster/requirements.txt`.
 
@@ -136,4 +160,4 @@ For local simulator use only, set `VELOCACHE_DEV_TOKEN_SECRET` in `.env` and ena
 - Single-flight coordination applies within one JVM. Warming can overlap an origin load. Metrics reset on restart.
 - Forecasts use today's date and omit empty minutes. Midnight boundaries, polling delays and stale traffic keys can affect predictions.
 - Redis stores one entry per tracked request. Cache and rate-limit keys still use raw colon delimiters. Identifier boundaries and resource limits need further review.
-- The origin and demo traffic are simulated. CI automation and public deployment remain pending.
+- The origin and demo traffic are simulated. Public deployment remains pending.

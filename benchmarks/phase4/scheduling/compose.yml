@@ -1,0 +1,49 @@
+name: ${SCHED_PROJECT:?}
+x-common: &common
+  pull_policy: never
+  restart: "no"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [isolated]
+  labels: {vc4.schedule: "${SCHED_PROJECT:?}"}
+
+services:
+  app:
+    <<: *common
+    image: python:3.11-slim
+    cpus: 0.5
+    mem_limit: 256m
+    command: ["python", "-B", "/inputs/receiver.py"]
+    environment:
+      VC_DEV: ${SCHED_DEV:?}
+      VC_TENANTS: ${SCHED_TENANTS:?}
+    healthcheck:
+      test: ["CMD", "python", "-B", "-c", "import socket; socket.create_connection(('127.0.0.1',8080),1).close()"]
+      interval: 2s
+      timeout: 2s
+      retries: 5
+    volumes:
+      - ${SCHED_ROOT:?}/inputs/receiver.py:/inputs/receiver.py:ro
+      - ${SCHED_ROOT:?}/receiver:/out
+
+  k6:
+    <<: *common
+    image: grafana/k6:1.2.3
+    cpus: 1
+    mem_limit: 768m
+    command: ["run", "--quiet", "--no-usage-report", "--out", "json=/out/raw.ndjson", "/inputs/workload.js"]
+    environment:
+      VC_TENANTS: ${SCHED_TENANTS:?}
+      VC_DEV: ${SCHED_DEV:?}
+      VC_START: ${SCHED_START:?}
+      VC_MODE: scheduling-only
+    volumes:
+      - ${SCHED_ROOT:?}/inputs/workload.js:/inputs/workload.js:ro
+      - ${SCHED_ROOT:?}/inputs/${SCHED_PROFILE:?}:/inputs/workload.json:ro
+      - ${SCHED_ROOT:?}/samples:/out
+
+networks:
+  isolated:
+    internal: true
+    labels: {vc4.schedule: "${SCHED_PROJECT:?}"}
