@@ -6,11 +6,14 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Clock;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -19,6 +22,22 @@ import java.util.UUID;
 @Service
 public class TenantTrafficService {
     private static final long WINDOW_MS = 15 * 60_000; // 15 minutes
+    private static final DefaultRedisScript<Long> RECORD_TRAFFIC_SCRIPT = new DefaultRedisScript<>("""
+            local function isSafeInteger(value)
+                return value and string.match(value, '^%-?%d+$')
+                    and math.abs(tonumber(value)) <= 9007199254740991
+            end
+            if #KEYS ~= 1 or KEYS[1] == '' or #ARGV ~= 4
+                or not isSafeInteger(ARGV[1]) or not isSafeInteger(ARGV[2])
+                or tonumber(ARGV[2]) >= tonumber(ARGV[1])
+                or not isSafeInteger(ARGV[3]) or tonumber(ARGV[3]) <= 0
+                or ARGV[4] == '' then
+                return redis.error_reply('Invalid traffic recording arguments')
+            end
+            redis.call('ZADD', KEYS[1], ARGV[1], ARGV[4])
+            redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[2])
+            return redis.call('PEXPIRE', KEYS[1], ARGV[3])
+            """, Long.class);
     private static final Logger logger = LoggerFactory.getLogger(TenantTrafficService.class);
 
     @Autowired
@@ -33,14 +52,16 @@ public class TenantTrafficService {
     }
     @Autowired
     private RedisTemplate<String, Object> redisTemplate;
+    @Autowired
+    private Clock clock;
 
     public void recordRequest(String tenantId, String endpoint) {
         String key = TelemetryKey.encode(tenantId, endpoint);
-        long now = System.currentTimeMillis();
+        long now = clock.millis();
 
         try {
-            redisTemplate.opsForZSet().add(key, UUID.randomUUID().toString(), now);
-            redisTemplate.opsForZSet().removeRangeByScore(key, 0, now - WINDOW_MS);
+            redisTemplate.execute(RECORD_TRAFFIC_SCRIPT, List.of(key), Long.toString(now),
+                    Long.toString(now - WINDOW_MS), Long.toString(WINDOW_MS), UUID.randomUUID().toString());
         } catch (Exception e) {
             logger.warn("Traffic tracking failed ({})", e.getClass().getName());
         }
@@ -48,7 +69,10 @@ public class TenantTrafficService {
 
     public Set<ZSetOperations.TypedTuple<Object>> getRecentEntries(String tenantId, String endpoint) {
         String key = TelemetryKey.encode(tenantId, endpoint);
-        return redisTemplate.opsForZSet().rangeWithScores(key, 0, -1);
+        long cutoff = clock.millis() - WINDOW_MS;
+        // Spring's score bounds are inclusive. Start at the next representable score.
+        return redisTemplate.opsForZSet().rangeByScoreWithScores(key, Math.nextUp((double) cutoff),
+                Double.POSITIVE_INFINITY);
     }
 
     public Map<Long, Integer> getCountsByEpochMinute(String tenantId, String endpoint) {

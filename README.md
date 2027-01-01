@@ -34,7 +34,13 @@ PostgreSQL 17 replaces MySQL as the active history database. Compose supplies `P
 
 ## Forecasting and identity
 
-Every 30 seconds the exporter scans `velocache:traffic-v2:<tenantHex>:<endpointHex>`. Each component is lowercase hex of its exact UTF-8 bytes. The endpoint is the **request URI** (for example `/api/data`), independent of query parameters and posted history values. Redis trims the 15-minute window on writes.
+Every 30 seconds the exporter scans `velocache:traffic-v2:<tenantHex>:<endpointHex>`. Each component is lowercase hex of its exact UTF-8 bytes. The endpoint is the **request URI** (for example `/api/data`), independent of query parameters and posted history values. Each write adds a UUID member scored in epoch milliseconds, prunes observations at or before the 15-minute cutoff, and refreshes a 15-minute idle TTL in one Redis script. Reads apply the same cutoff at millisecond precision.
+
+Observation timestamps and score cutoffs use the application's injected wall clock. The idle TTL starts when Redis executes the write script. Delayed writes and clock skew can affect which members remain in Redis and which observations are counted. The fixed-clock concurrency test covers simultaneous writes at the same timestamp. Its results do not establish correctness under clock skew or delayed writes.
+
+New and reactivated traffic keys acquire the idle TTL. Untouched legacy keys may remain physically present, while reads exclude their expired observations. Redis key expiry does not remove previously exported CSV or forecast files.
+
+Existing Redis TTLs remain active after application rollback because the previous writer neither refreshes nor clears them. As a result, observations written after rollback can expire within the intended 15-minute window, creating a temporary telemetry gap even while traffic continues. Application rollback cannot restore expired observations. If preserving those observations becomes necessary, a scoped TTL-handling procedure requires separate review.
 
 Java and Python share `forecaster/v3/`. Each pair has a `<digest>-export.csv` and `<digest>-forecast.json`. The digest is lowercase SHA-256 hex over the tenant and URI in order, each prefixed by its UTF-8 byte length as an unsigned 32-bit big-endian integer. The CSV starts with `v3` and both quoted identifiers, followed by `epoch_minute,request_count`. Forecast JSON carries `schema_version: 3` and UTC timestamps with millisecond precision and a `Z` suffix. Python checks the export identity before forecasting. Java checks forecast identity against the filename and the dashboard checks the requested pair.
 
