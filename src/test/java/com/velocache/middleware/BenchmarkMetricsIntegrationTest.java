@@ -28,10 +28,22 @@ class BenchmarkMetricsIntegrationTest extends TestcontainersIntegrationSupport {
 
     @Test
     void missingAndWrongKeysFailEvenWithValidTenantJwt() throws Exception {
-        var token = jwt.generateToken("user", "bench-a", List.of());
+        var token = jwt.generateToken("user", "bench-a", List.of("USER"));
         mvc.perform(get(URL).param("tenantId", "bench-a")).andExpect(status().isUnauthorized());
         mvc.perform(get(URL).param("tenantId", "bench-a").header("Authorization", "Bearer " + token)
                 .header("X-Ops-Key", "wrong")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void dashboardCountersRequireOpsKeyAndPublicCountersRequireDemoTenant() throws Exception {
+        var token = jwt.generateToken("user", "bench-b", List.of("USER"));
+        mvc.perform(get("/api/dashboard/cache-stats").param("tenantId", "bench-b")
+                        .header("Authorization", "Bearer " + token)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/dashboard/cache-stats").param("tenantId", "bench-b")
+                        .header("X-Ops-Key", KEY)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.tenantId").value("bench-b"));
+        mvc.perform(get("/api/public/cache-stats").param("tenantId", "bench-b"))
+                .andExpect(status().isNotFound());
     }
 
     @Test
@@ -47,7 +59,7 @@ class BenchmarkMetricsIntegrationTest extends TestcontainersIntegrationSupport {
 
     @Test
     void authorizedSnapshotReflectsActualDataPathAndIsolatesTenants() throws Exception {
-        var token = jwt.generateToken("user", "bench-a", List.of());
+        var token = jwt.generateToken("user", "bench-a", List.of("USER"));
         mvc.perform(get("/api/data").param("endpoint", "/api/data").header("Authorization", "Bearer " + token)
                         .header("X-Ops-Key", KEY).header("X-Benchmark-Cache", "bypass"))
                 .andExpect(status().isOk()).andExpect(content().string("origin-data-for-bench-a/api/data"));

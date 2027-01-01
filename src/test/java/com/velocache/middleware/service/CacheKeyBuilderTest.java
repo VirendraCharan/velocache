@@ -11,6 +11,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CacheKeyBuilderTest {
     @Test
+    void independentlyEncodesEachCacheKeyComponent() {
+        var keys = new CacheKeyBuilder();
+        org.junit.jupiter.api.Assertions.assertNotEquals(keys.build("a:b", "c"), keys.build("a", "b:c"));
+        assertEquals("velocache:cache-v2:41c3a9:2f3a42", keys.build("Aé", "/:B"));
+        assertEquals("velocache:cache-v2:4165cc81:2f3a42", keys.build("Ae\u0301", "/:B"));
+        assertEquals("velocache:cache-v2:613a62:63", keys.build("a:b", "c"));
+        assertEquals("velocache:cache-v2:61:623a63", keys.build("a", "b:c"));
+    }
+
+    @Test
+    void rejectsMalformedUtf16InEitherComponent() {
+        var keys = new CacheKeyBuilder();
+        assertThrows(IllegalArgumentException.class, () -> keys.build("a\ud800", "/item"));
+        assertThrows(IllegalArgumentException.class, () -> keys.build("a", "/item\udc00"));
+    }
+
+    @Test
     void defaultTtlSupportsBothInclusiveBoundaries() {
         CacheKeyBuilder builder = builderWithTtl(120);
 

@@ -53,6 +53,7 @@ class ForecastIdentityIntegrationTest extends TestcontainersIntegrationSupport {
     @Autowired DashboardService dashboard;
     @Autowired CacheWarmingScheduler warmer;
     @Autowired CacheKeyBuilder cache;
+    @Autowired CacheAsideService cacheAside;
     @Autowired Clock clock;
 
     @Test
@@ -254,6 +255,11 @@ class ForecastIdentityIntegrationTest extends TestcontainersIntegrationSupport {
         warmer.warmCache();
         assertTrue(redis.hasKey(cache.build(tenant, endpoint)));
         assertFalse(redis.hasKey(cache.build(other, endpoint)));
+        String warmedValue = redis.opsForValue().get(cache.build(tenant, endpoint));
+        assertEquals("origin-data-for-" + tenant + endpoint, warmedValue);
+        long hits = dashboard.getCacheStats(tenant).getHits();
+        assertEquals(warmedValue, cacheAside.getOrLoad(tenant, endpoint));
+        assertEquals(hits + 1, dashboard.getCacheStats(tenant).getHits());
         assertEquals(legacyJson, Files.readString(legacy));
         redis.delete(cache.build(tenant, endpoint));
     }

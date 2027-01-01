@@ -4,14 +4,14 @@ VeloCache is a Spring Boot caching middleware with Redis, PostgreSQL 17, a Pytho
 
 ## Run locally with Docker Compose
 
-1. From the repository root, copy `.env.example` to `.env` on a fresh checkout. Keep existing secrets on upgrades. Set **four** values even if an older template says three.
+1. From the repository root, copy `.env.example` to `.env` on a fresh checkout. Keep existing secrets on upgrades. Set the following four values.
 
    | Variable | Purpose |
    |---|---|
    | `POSTGRES_PASSWORD` | Strong, unique password for PostgreSQL user `velocache` in `velocache_db` |
    | `MYSQL_PASSWORD` | Required during Compose interpolation for the retained legacy service. Preserve the existing password on upgrades. |
    | `VELOCACHE_OPS_KEY` | Staff dashboard access |
-   | `VELOCACHE_JWT_SECRET` | Random signing secret of at least 32 UTF-8 bytes |
+   | `VELOCACHE_JWT_SECRET` | Persistent random signing secret of at least 32 UTF-8 bytes |
 
 2. With Docker and the Compose plugin running, start the active services.
 
@@ -27,10 +27,14 @@ PostgreSQL 17 replaces MySQL as the active history database. Compose supplies `P
 
 ## Request and storage paths
 
-- Authenticated traffic uses the JWT `tenant_id`. Redis attempts to record the request URI before rate limiting, including requests that later receive a quota rejection.
+- After authentication and the `USER` permission check, Redis attempts to record the request URI under the JWT `tenant_id` before rate limiting, including requests that later receive a quota rejection.
 - `GET /api/data?endpoint=…` uses the supplied endpoint for the tenant's cache key. Concurrent misses share one load per key within a JVM. Cache writes use up to 10% downward TTL jitter from a default 120 seconds.
 - `POST /api/track` explicitly saves the supplied endpoint and count with the authenticated tenant and recording time. `GET /api/stats/{endpoint}` reads that tenant's matching history without an ordering guarantee. Cache misses use the simulated origin independently of this history.
 - [Flyway V1](src/main/resources/db/migration/V1__create_traffic_log.sql) creates `traffic_log` with an identity key and microsecond local timestamps. [V2](src/main/resources/db/migration/V2__index_traffic_log_tenant_endpoint.sql) adds a non-unique B-tree on `(tenant_id, endpoint)` for the history predicate. Hibernate validates the resulting schema at startup (`ddl-auto=validate`).
+
+### Cache namespace cutover
+
+Cache-aside, in-process single-flight and predictive warming use `velocache:cache-v2:<tenant-hex>:<endpoint-hex>`. Each component encodes the exact UTF-8 bytes as lowercase hex. Case and distinct Unicode representations are preserved. Coordinate the app instances and simulator cleanup tooling when upgrading. The new namespace starts cold and can temporarily increase origin load. Older and newer instances populate separate namespaces. Legacy cache keys expire on their existing TTLs without migration, scans, or deletion by the new version. Rolling back to the previous app restores the ambiguous key format and its cross-tenant isolation risk, even after the original keys have expired.
 
 ## Rate limiting and Redis failures
 
@@ -183,21 +187,26 @@ python -m unittest discover -s simulator -p "test*.py" -v
 python -m unittest discover -s forecaster -p "test*.py" -v
 ```
 
-For IDE development provide local PostgreSQL 17 (`velocache_db` owned by `velocache`) and Redis. Copy `src/main/resources/application.properties.example` to ignored `application.properties`, replace placeholders and supply `POSTGRES_PASSWORD` to the process. Compose uses the example file plus runtime environment overrides. Run the app from the repository root, `python forecaster/run_forecaster_loop.py` in another terminal and `npm install` then `npm run dev` in `dashboard/`.
+For IDE development provide local PostgreSQL 17 (`velocache_db` owned by `velocache`) and Redis. Copy `src/main/resources/application.properties.example` to ignored `application.properties`. Supply `POSTGRES_PASSWORD` and `VELOCACHE_JWT_SECRET` to the process, and set `VELOCACHE_OPS_KEY` for staff access. Compose uses the example file plus runtime environment overrides. Run the app from the repository root, `python forecaster/run_forecaster_loop.py` in another terminal and `npm install` then `npm run dev` in `dashboard/`.
 
-For local simulator use only, set `VELOCACHE_DEV_TOKEN_SECRET` in `.env` and enable the dev profile with `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres redis app forecaster dashboard`. Keep this profile off for public access.
+For local simulator use, set the server's `VELOCACHE_DEV_TOKEN_SECRET` in `.env` and enable the dev profile with `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres redis app forecaster dashboard`. Supply the same value to the simulator process as `VELOCACHE_DEV_SECRET`. The dev-only endpoint validates the requested tenant and returns a plain bearer token with `Cache-Control: no-store`. Its credential can issue for any valid tenant, so keep `dev` off on publicly reachable instances.
 
 ## Security notes
 
+- Tenant API authentication requires a verified HMAC signature, configured `iss` and `aud`, nonblank `sub`, exact `tenant_id`, `iat`, `exp`, and a roles array of nonblank strings. Tenant IDs preserve case, spacing, and valid Unicode without normalization. They must be nonblank UTF-8, contain no NUL, and fit the 255-character history column.
+- The defaults for `VELOCACHE_JWT_ISSUER` and `VELOCACHE_JWT_AUDIENCE` are `velocache` and `velocache-api`. The audience must match exactly as a string or as a member of an array of nonblank strings. Supply timestamps as whole Unix seconds. Issued tokens last 24 hours, the maximum accepted interval from issue time to expiration. Expiration must follow issuance and any `nbf`. Verification allows 30 seconds of clock skew against the server clock for `iat`, `exp`, and optional `nbf`. Keep clocks synchronized and use separate signing keys for separate trust environments.
+- Missing or invalid credentials return `401`. Valid credentials without the exact `USER` role return `403`. Both checks precede telemetry, quota consumption, and controller work. Tenant queries, bodies, and arbitrary headers cannot replace the verified claim.
+- A persistent signing key is required by default. Keep the same signing bytes, issuer, and audience across replicas and restarts. The app selects HS256, HS384 or HS512 starting at 32, 48 or 64 UTF-8 bytes respectively. Rotation replaces the single verification key and invalidates outstanding tokens. There is no overlap period.
+- Reissue all tokens from earlier versions. They lack required claims and will fail on upgraded replicas during a mixed-version rollout. Coordinate token issuance and the app cutover across replicas.
+- With `velocache.jwt.allow-ephemeral=true`, a missing key generates a process-local key only when `local` or `test` is explicitly active. The only additional profile permitted in that mode is `dev`. Restarting the process or using another replica invalidates those tokens. Combining `dev` with `prod` or `production` fails startup even with persistent signing.
 - The staff routes (`/api/dashboard/**`) need the `X-Ops-Key` header, compared in constant time. If no key is configured, every request is rejected.
-- The public routes (`/api/public/**`) include two rate-limited demo actions. Public routes that accept a tenant enforce a demo allow-list and return `404` for other tenants when the controller is reached.
-- CORS allows one origin (`velocache.cors.allowed-origin`, default `http://localhost:5173`).
-- `POST /api/dev/token` only exists with the `dev` profile.
-- Secrets live in `.env` or the gitignored `application.properties`, never in the repo.
+- The public routes (`/api/public/**`) include two rate-limited demo actions. Tenant-specific routes enforce the demo allow-list. Reserve demo identities for intentionally public data. Public benchmark publication defaults off. Set `VELOCACHE_PUBLIC_BENCHMARK_ENABLED=true` only after reviewing `simulator/results/benchmark-latest.json` for public release. The authorized staff benchmark route remains available when the file exists.
+- The packaged Actuator configuration exposes health without details and leaves metrics available for internal collection and dashboard use. CORS on dashboard and public routes allows one configured origin (`velocache.cors.allowed-origin`, default `http://localhost:5173`). The local Compose ports use HTTP. Keep secrets out of Git and require TLS and restricted network access before making the service reachable outside the local environment.
+- Rolling back also restores the previous JWT claim policy, packaged Actuator metrics exposure, example credential defaults, and automatic publication of any mounted benchmark artifact. Review the mounted files and access restrictions before returning an earlier app image to service.
 
 ## Known limitations
 
 - Single-flight coordination applies within one JVM. Warming can overlap an origin load. Metrics reset on restart.
 - Forecasts omit empty minutes. Polling delays and partially populated buckets can affect predictions.
-- Redis stores one entry per tracked request. Cache keys still use raw colon delimiters. Cache identifier boundaries and resource limits need further review.
+- Redis stores one entry per tracked request. Limits on endpoint cardinality and telemetry resource use remain follow-up work.
 - The origin and demo traffic are simulated. Public deployment remains pending.
