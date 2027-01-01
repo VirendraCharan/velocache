@@ -20,21 +20,36 @@ SIMULATOR_SPEC.loader.exec_module(simulator)
 
 class BenchmarkTests(unittest.TestCase):
     def test_reset_deletes_only_exact_tenant_keys(self):
-        tenants = ["A*", "a*", "café"]
+        tenants = ["A*", "a*", "café", "cafe\u0301", "team:1"]
         with patch.object(benchmark, "run_command", return_value="3") as run:
             reset = benchmark.reset_cache_state("repo", tenants)
         self.assertFalse(reset["globalFlushDb"])
-        self.assertEqual(9, reset["deletedKeys"])
-        self.assertEqual(3, run.call_count)
+        self.assertEqual(15, reset["deletedKeys"])
+        self.assertEqual(5, run.call_count)
         for tenant, call in zip(tenants, run.call_args_list):
             command = call.args[0]
             self.assertNotIn("FLUSHDB", command)
             self.assertNotIn("--scan", command)
-            expected = {"velocache:cache:" + tenant + ":/api/data"}
+            expected = {f"velocache:cache-v2:{tenant.encode().hex()}:2f6170692f64617461"}
             for route in ("/api/data", "/api/track"):
                 expected.add(f"velocache:ratelimit-v2:tenant:{tenant.encode().hex()}:{route.encode().hex()}")
                 expected.add(f"velocache:traffic-v2:{tenant.encode().hex()}:{route.encode().hex()}")
             self.assertEqual(expected, set(command[command.index("DEL") + 1:]))
+
+    def test_token_is_used_unchanged_as_a_bearer_credential(self):
+        token = "fixture.header.signature"
+        response = type("Response", (), {"status_code": 200, "text": token})()
+        base = "http://127.0.0.1:18080"
+        with patch.object(simulator.requests, "post", return_value=response) as post:
+            credential = simulator.get_token(base, "fixture-secret", "Team:é")
+            self.assertEqual(token, credential)
+            post.assert_called_once_with(
+                base + "/api/dev/token", headers={"X-Dev-Secret": "fixture-secret"},
+                params={"tenantId": "Team:é"}, timeout=simulator.REQUEST_TIMEOUT_SECONDS,
+            )
+        with patch.object(simulator.requests, "get", return_value=response) as get:
+            self.assertEqual(200, simulator.read_data(base, "Team:é", credential, "/api/data", "", "")[0])
+            self.assertEqual({"Authorization": "Bearer " + token}, get.call_args.kwargs["headers"])
 
     def test_warming_state_response_is_verified(self):
         response = type(

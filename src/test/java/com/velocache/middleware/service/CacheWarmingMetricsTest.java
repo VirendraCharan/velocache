@@ -79,7 +79,7 @@ class CacheWarmingMetricsTest {
         scheduler.warmCache();
         scheduler.warmCache();
         check(new Origin(1, 1, 0, 0), new Warming(1, 1, 0, 0));
-        verify(values).set(eq("velocache:cache:a:/api/data"), eq("origin-data-for-a/api/data"), any(Duration.class));
+        verify(values).set(eq("velocache:cache-v2:61:2f6170692f64617461"), eq("origin-data-for-a/api/data"), any(Duration.class));
         verify(events).record("a", "/api/data", "predicted");
         verifyNoMoreInteractions(values);
     }
@@ -146,8 +146,8 @@ class CacheWarmingMetricsTest {
 
         scheduler.warmCache();
 
-        verify(values).set(eq("velocache:cache:synthetic:/api/data"), anyString(), any(Duration.class));
-        verify(values).set(eq("velocache:cache:Synthetic:/api/data"), anyString(), any(Duration.class));
+        verify(values).set(eq("velocache:cache-v2:73796e746865746963:2f6170692f64617461"), anyString(), any(Duration.class));
+        verify(values).set(eq("velocache:cache-v2:53796e746865746963:2f6170692f64617461"), anyString(), any(Duration.class));
         verify(clock, times(3)).instant();
     }
 

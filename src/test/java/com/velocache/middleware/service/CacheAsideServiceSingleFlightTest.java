@@ -4,6 +4,8 @@ import com.velocache.middleware.dto.BenchmarkMetricsSnapshot.Cache;
 import com.velocache.middleware.dto.BenchmarkMetricsSnapshot.Origin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -38,7 +40,7 @@ import static org.mockito.Mockito.when;
 class CacheAsideServiceSingleFlightTest {
     private static final String TENANT = "tenant-a";
     private static final String ENDPOINT = "/item";
-    private static final String KEY = "velocache:cache:" + TENANT + ":" + ENDPOINT;
+    private static final String KEY = "velocache:cache-v2:74656e616e742d61:2f6974656d";
 
     private CacheAsideService service;
     private ValueOperations<String, String> values;
@@ -234,31 +236,33 @@ class CacheAsideServiceSingleFlightTest {
         }
     }
 
-    @Test
-    void differentTenantsLoadSameEndpointIndependently() throws Exception {
-        String otherTenant = "tenant-b";
+    @ParameterizedTest
+    @CsvSource({"tenant-a,/item,tenant-b,/item", "scope:one,two,scope,one:two"})
+    void differentTenantEndpointPairsLoadIndependently(String firstTenant, String firstEndpoint,
+                                                        String secondTenant, String secondEndpoint) throws Exception {
         CountDownLatch originsEntered = new CountDownLatch(2);
         CountDownLatch releaseOrigins = new CountDownLatch(1);
         AtomicInteger originCalls = new AtomicInteger();
         when(values.get(anyString())).thenReturn(null);
-        when(origin.fetch(anyString(), eq(ENDPOINT), eq(OriginSource.REQUEST_CACHE_ASIDE))).thenAnswer(invocation -> {
+        when(origin.fetch(anyString(), anyString(), eq(OriginSource.REQUEST_CACHE_ASIDE))).thenAnswer(invocation -> {
             String tenant = invocation.getArgument(0);
+            String endpoint = invocation.getArgument(1);
             originCalls.incrementAndGet();
             originsEntered.countDown();
             assertTrue(releaseOrigins.await(5, TimeUnit.SECONDS));
-            return "origin-data-for-" + tenant + ENDPOINT;
+            return "origin-data-for-" + tenant + endpoint;
         });
         ExecutorService executor = Executors.newFixedThreadPool(2);
 
         try {
-            Future<String> tenantA = executor.submit(() -> service.getOrLoad(TENANT, ENDPOINT));
-            Future<String> tenantB = executor.submit(() -> service.getOrLoad(otherTenant, ENDPOINT));
+            Future<String> tenantA = executor.submit(() -> service.getOrLoad(firstTenant, firstEndpoint));
+            Future<String> tenantB = executor.submit(() -> service.getOrLoad(secondTenant, secondEndpoint));
 
             assertTrue(originsEntered.await(5, TimeUnit.SECONDS));
             assertEquals(2, originCalls.get());
             releaseOrigins.countDown();
-            assertEquals("origin-data-for-" + TENANT + ENDPOINT, tenantA.get(5, TimeUnit.SECONDS));
-            assertEquals("origin-data-for-" + otherTenant + ENDPOINT, tenantB.get(5, TimeUnit.SECONDS));
+            assertEquals("origin-data-for-" + firstTenant + firstEndpoint, tenantA.get(5, TimeUnit.SECONDS));
+            assertEquals("origin-data-for-" + secondTenant + secondEndpoint, tenantB.get(5, TimeUnit.SECONDS));
         } finally {
             releaseOrigins.countDown();
             executor.shutdownNow();

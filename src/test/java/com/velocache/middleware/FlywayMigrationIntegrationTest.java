@@ -55,6 +55,7 @@ class FlywayMigrationIntegrationTest {
     @DynamicPropertySource
     static void registerContainerProperties(DynamicPropertyRegistry registry) {
         registry.add("velocache.forecast-directory", () -> forecastDirectory.toString());
+        registry.add("velocache.jwt-secret", () -> JwtRejectionRegressionTest.SECRET);
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);

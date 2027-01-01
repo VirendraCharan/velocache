@@ -4,7 +4,7 @@ import java.io.IOException;
 
 import com.velocache.middleware.security.JwtUtil;
 import com.velocache.middleware.service.TenantTrafficService;
-import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -28,34 +28,33 @@ public class TrafficTrackingInterceptor implements HandlerInterceptor {
         String authHeader = request.getHeader("Authorization");
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
             logger.warn("Rejecting request: missing or invalid Authorization header");
-            return reject(response);
+            return reject(response, HttpServletResponse.SC_UNAUTHORIZED, "Missing or invalid token");
         }
 
         String token = authHeader.substring(7);
-        Claims claims;
+        JwtUtil.TenantAccess access;
         try {
-            claims = jwtUtil.validateAndParse(token);
-        } catch (Exception e) {
+            access = jwtUtil.validateAndParse(token);
+        } catch (JwtException e) {
             logger.warn("Rejecting request: JWT parse failure ({})", e.getClass().getName());
-            return reject(response);
+            return reject(response, HttpServletResponse.SC_UNAUTHORIZED, "Missing or invalid token");
         }
 
-        String tenantId = claims.get("tenant_id", String.class);
-        if (tenantId == null || tenantId.isBlank()) {
-            logger.warn("Rejecting request: missing or blank tenant_id claim");
-            return reject(response);
+        if (!access.hasUserPermission()) {
+            return reject(response, HttpServletResponse.SC_FORBIDDEN, "Insufficient token permissions");
         }
 
+        String tenantId = access.tenantId();
         String endpoint = request.getRequestURI();
         request.setAttribute("tenantId", tenantId);
         trafficService.recordRequest(tenantId, endpoint);
         return true;
     }
 
-    private boolean reject(HttpServletResponse response) throws IOException {
-        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+    private boolean reject(HttpServletResponse response, int status, String message) throws IOException {
+        response.setStatus(status);
         response.setContentType("application/json");
-        response.getWriter().write("{\"message\":\"Missing or invalid token\"}");
+        response.getWriter().write("{\"message\":\"" + message + "\"}");
         return false;
     }
 }

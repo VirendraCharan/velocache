@@ -19,6 +19,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.util.HashSet;
+import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -222,6 +224,88 @@ public class TenantIsolationIntegrationTest extends TestcontainersIntegrationSup
                 .andReturn();
         assertEquals(200, resultB.getResponse().getStatus());
         assertEquals("[]", resultB.getResponse().getContentAsString());
+    }
+
+    @Test
+    void signedTenantControlsCacheHistoryTrafficAndQuotaDespiteRequestFields() throws Exception {
+        String endpoint = "override-" + UUID.randomUUID();
+        logEndpoints.add(endpoint);
+        trackCacheKey(tenantA, endpoint);
+        trackCacheKey(tenantB, endpoint);
+        for (String uri : List.of("/api/data", "/api/track", "/api/stats/" + endpoint)) {
+            for (String tenant : List.of(tenantA, tenantB)) {
+                trackTrafficKey(tenant, uri);
+                redisKeys.add(quotaKey(tenant, uri));
+            }
+        }
+
+        MvcResult data = mockMvc.perform(get("/api/data").param("endpoint", endpoint).param("tenantId", tenantB)
+                        .header("X-Tenant-Id", tenantB).header("Authorization", "Bearer " + tokenA))
+                .andReturn();
+        assertEquals(200, data.getResponse().getStatus());
+        String expected = "origin-data-for-" + tenantA + endpoint;
+        assertEquals(expected, data.getResponse().getContentAsString());
+        assertEquals(expected, stringRedisTemplate.opsForValue().get(cacheKeyBuilder.build(tenantA, endpoint)));
+        assertFalse(stringRedisTemplate.hasKey(cacheKeyBuilder.build(tenantB, endpoint)));
+
+        String body = objectMapper.writeValueAsString(java.util.Map.of(
+                "endpoint", endpoint, "requestCount", 17, "tenantId", tenantB, "tenant_id", tenantB));
+        MvcResult track = mockMvc.perform(post("/api/track").param("tenantId", tenantB)
+                        .contentType("application/json").content(body)
+                        .header("X-Tenant-Id", tenantB).header("Authorization", "Bearer " + tokenA))
+                .andReturn();
+        assertEquals(200, track.getResponse().getStatus());
+        assertEquals(17, trafficLogRepository.findByTenantIdAndEndpoint(tenantA, endpoint).getFirst().getRequestCount());
+        assertTrue(trafficLogRepository.findByTenantIdAndEndpoint(tenantB, endpoint).isEmpty());
+
+        MvcResult history = mockMvc.perform(get("/api/stats/{endpoint}", endpoint).param("tenantId", tenantA)
+                        .header("X-Tenant-Id", tenantA).header("Authorization", "Bearer " + tokenB))
+                .andReturn();
+        assertEquals(200, history.getResponse().getStatus());
+        assertEquals("[]", history.getResponse().getContentAsString());
+        for (String uri : List.of("/api/data", "/api/track")) {
+            assertEquals(1L, redisTemplate.opsForZSet().zCard(TelemetryKey.encode(tenantA, uri)));
+            assertEquals(1L, redisTemplate.opsForZSet().zCard(quotaKey(tenantA, uri)));
+            assertFalse(redisTemplate.hasKey(TelemetryKey.encode(tenantB, uri)));
+            assertFalse(redisTemplate.hasKey(quotaKey(tenantB, uri)));
+        }
+    }
+
+    @Test
+    void delimiterBearingPairsCannotReadOrOverwriteEachOthersCacheEntries() throws Exception {
+        String owner = tenantA + ":one";
+        String ownerToken = jwtUtil.generateToken("user", owner, List.of("USER"));
+        String ownerKey = cacheKeyBuilder.build(owner, "two");
+        String otherKey = cacheKeyBuilder.build(tenantA, "one:two");
+        redisKeys.add(ownerKey);
+        redisKeys.add(otherKey);
+        stringRedisTemplate.opsForValue().set(ownerKey, "owner-only");
+        assertEquals("origin-data-for-" + tenantA + "one:two", readCache(tenantA, tokenA, "one:two"));
+        assertEquals("owner-only", readCache(owner, ownerToken, "two"));
+        assertEquals("owner-only", stringRedisTemplate.opsForValue().get(ownerKey));
+        assertEquals("origin-data-for-" + tenantA + "one:two", stringRedisTemplate.opsForValue().get(otherKey));
+    }
+
+    @Test
+    void distinctUnicodeTenantsKeepIndependentHistoryAndCache() throws Exception {
+        String identity = UUID.randomUUID().toString();
+        String composed = "Team:é-" + identity;
+        String decomposed = "Team:e\u0301-" + identity;
+        String endpoint = "data-" + identity;
+        String first = jwtUtil.generateToken("user", composed, List.of("USER"));
+        String second = jwtUtil.generateToken("user", decomposed, List.of("USER"));
+        recordTraffic(composed, first, endpoint, 1);
+        recordTraffic(decomposed, second, endpoint, 2);
+        assertSingleHistoryRecord(readHistory(composed, first, endpoint), composed, endpoint, 1);
+        assertSingleHistoryRecord(readHistory(decomposed, second, endpoint), decomposed, endpoint, 2);
+        assertEquals("origin-data-for-" + composed + endpoint, readCache(composed, first, endpoint));
+        assertEquals("origin-data-for-" + decomposed + endpoint, readCache(decomposed, second, endpoint));
+    }
+
+    private static String quotaKey(String tenant, String uri) {
+        HexFormat hex = HexFormat.of();
+        return "velocache:ratelimit-v2:tenant:" + hex.formatHex(tenant.getBytes(StandardCharsets.UTF_8))
+                + ":" + hex.formatHex(uri.getBytes(StandardCharsets.UTF_8));
     }
 
     @Test

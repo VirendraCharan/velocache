@@ -183,12 +183,14 @@ def reset_cache_state(repo_root, tenant_ids, endpoint="/api/data"):
     deleted = 0
     for tenant in tenant_ids:
         # Only the exact routes and cache entries used by this benchmark.
-        if not tenant or ":" in tenant or ":" in endpoint:
-            raise ValueError("Ambiguous raw cache key")
-        keys = {"velocache:cache:" + tenant + ":" + key for key in (endpoint, "/api/data")}
+        if not tenant:
+            raise ValueError("Empty benchmark tenant")
+        tenant_hex = tenant.encode("utf-8").hex()
+        keys = {f"velocache:cache-v2:{tenant_hex}:{key.encode('utf-8').hex()}" for key in (endpoint, "/api/data")}
         for route in ("/api/data", "/api/track"):
-            keys.add(f"velocache:ratelimit-v2:tenant:{tenant.encode('utf-8').hex()}:{route.encode('utf-8').hex()}")
-            keys.add("velocache:traffic-v2:" + tenant.encode().hex() + ":" + route.encode().hex())
+            route_hex = route.encode("utf-8").hex()
+            keys.add(f"velocache:ratelimit-v2:tenant:{tenant_hex}:{route_hex}")
+            keys.add(f"velocache:traffic-v2:{tenant_hex}:{route_hex}")
         result = run_command(
             ["docker", "compose", "exec", "-T", "redis", "redis-cli", "DEL", *sorted(keys)],
             repo_root,

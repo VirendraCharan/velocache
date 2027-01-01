@@ -33,6 +33,9 @@ public class PublicDemoController {
     @Value("${velocache.demo-rhythm.enabled:false}")
     private boolean demoRhythmEnabled;
 
+    @Value("${velocache.public-benchmark.enabled:false}")
+    private boolean publicBenchmarkEnabled;
+
     @Value("${velocache.demo-rhythm.tenant:demo-rhythm}")
     private String demoRhythmTenant;
 
@@ -111,6 +114,9 @@ public class PublicDemoController {
 
     @GetMapping("/benchmark")
     public ResponseEntity<JsonNode> getBenchmark() {
+        if (!publicBenchmarkEnabled) {
+            return ResponseEntity.notFound().build();
+        }
         JsonNode benchmark = dashboardService.getBenchmark();
         return benchmark == null
                 ? ResponseEntity.notFound().build()
