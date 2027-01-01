@@ -10,7 +10,11 @@
 
 ## Development workflow
 - Read relevant source files before implementation.
-- For substantial changes, present an implementation plan and wait for approval.
+- Read-only inspections require no approval.
+- An explicitly approved task prompt authorizes implementation within its stated scope. Do not request duplicate approval.
+- Regression tests, minor corrections, and verification within approved scope may proceed without additional approval.
+- Explicitly authorized private documentation updates may proceed directly after preflight.
+- Stop and request approval for substantial architectural changes, security policy changes, database migrations, destructive operations, deployment, or unexpected scope expansion.
 - Work on one logical task at a time.
 - Avoid unrelated refactoring and dependency upgrades.
 - Never stage, commit, push, merge, create, or delete Git branches automatically.
