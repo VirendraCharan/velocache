@@ -20,12 +20,19 @@ velocache.ops-key=CHANGE_ME
 # velocache.demo-rhythm.enabled=false
 # Name of the automated demo tenant. Default: demo-rhythm.
 # velocache.demo-rhythm.tenant=demo-rhythm
-# Tenants that the public read-only demo may show. Comma separated. Default: demo-a,demo-b.
+# Demo tenant allow-list for public reads and simulation actions. Default: demo-a,demo-b.
 # velocache.demo-tenants=demo-a,demo-b
 # The one browser origin allowed to call the API. Default: http://localhost:5173.
 # velocache.cors.allowed-origin=http://localhost:5173
 # Key that signs login tokens. At least 32 characters or the app refuses to start. If left unset, a random key is used and every restart invalidates all tokens.
 # velocache.jwt-secret=
+
+# Shared limiter defaults. The window must be a positive whole number of milliseconds.
+# velocache.rate-limit.default-limit=100
+# velocache.rate-limit.window=60s
+# Optional positive threshold for the exact signed tenant ID Team:é.
+# velocache.rate-limit.tenant-overrides[0].tenant=Team:\u00E9
+# velocache.rate-limit.tenant-overrides[0].limit=150
 
 # Isolated measurements only. The snapshot route requires X-Ops-Key.
 # When enabled, supply 1-16 unique, case-sensitive comma-separated IDs without spaces.

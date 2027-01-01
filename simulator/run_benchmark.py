@@ -187,7 +187,7 @@ def reset_cache_state(repo_root, tenant_ids, endpoint="/api/data"):
             raise ValueError("Ambiguous raw cache key")
         keys = {"velocache:cache:" + tenant + ":" + key for key in (endpoint, "/api/data")}
         for route in ("/api/data", "/api/track"):
-            keys.add("velocache:ratelimit:" + tenant + ":" + route)
+            keys.add(f"velocache:ratelimit-v2:tenant:{tenant.encode('utf-8').hex()}:{route.encode('utf-8').hex()}")
             keys.add("velocache:traffic-v2:" + tenant.encode().hex() + ":" + route.encode().hex())
         result = run_command(
             ["docker", "compose", "exec", "-T", "redis", "redis-cli", "DEL", *sorted(keys)],

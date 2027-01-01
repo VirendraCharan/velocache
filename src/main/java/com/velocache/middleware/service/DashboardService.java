@@ -4,7 +4,12 @@ import com.velocache.middleware.dto.*;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.RedisSystemException;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -65,7 +70,12 @@ public class DashboardService {
 
     private List<TrafficPointDto> trafficSeries(String tenantId, String endpoint, int minutes,
                                                 long currentMinute, ZoneId displayZone) {
-        Map<Long, Integer> counts = tenantTrafficService.getCountsByEpochMinute(tenantId, endpoint);
+        Map<Long, Integer> counts;
+        try {
+            counts = tenantTrafficService.getCountsByEpochMinute(tenantId, endpoint);
+        } catch (RedisConnectionFailureException | QueryTimeoutException | RedisSystemException exception) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Traffic observations unavailable", exception);
+        }
         List<TrafficPointDto> series = new ArrayList<>();
         for (int i = minutes - 1; i >= 0; i--) {
             long epochMinute = currentMinute - i;

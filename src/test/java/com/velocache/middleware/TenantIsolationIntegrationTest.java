@@ -246,6 +246,7 @@ public class TenantIsolationIntegrationTest extends TestcontainersIntegrationSup
 
         assertEquals(100, allowed);
         assertEquals(5, rejected);
+        assertEquals(105L, redisTemplate.opsForZSet().zCard(TelemetryKey.encode(tenantA, "/api/stats/iso-limit")));
 
         mockMvc.perform(get("/api/stats/iso-limit")
                         .header("Authorization", "Bearer " + tokenB))

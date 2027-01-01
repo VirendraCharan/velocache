@@ -27,10 +27,40 @@ PostgreSQL 17 replaces MySQL as the active history database. Compose supplies `P
 
 ## Request and storage paths
 
-- Authenticated traffic uses the JWT `tenant_id`. Redis records the request URI before rate limiting. An atomic Lua script allows 100 requests per tenant and URI per 60 seconds and fails open on Redis errors.
+- Authenticated traffic uses the JWT `tenant_id`. Redis attempts to record the request URI before rate limiting, including requests that later receive a quota rejection.
 - `GET /api/data?endpoint=…` uses the supplied endpoint for the tenant's cache key. Concurrent misses share one load per key within a JVM. Cache writes use up to 10% downward TTL jitter from a default 120 seconds.
 - `POST /api/track` explicitly saves the supplied endpoint and count with the authenticated tenant and recording time. `GET /api/stats/{endpoint}` reads that tenant's matching history without an ordering guarantee. Cache misses use the simulated origin independently of this history.
 - [Flyway V1](src/main/resources/db/migration/V1__create_traffic_log.sql) creates `traffic_log` with an identity key and microsecond local timestamps. [V2](src/main/resources/db/migration/V2__index_traffic_log_tenant_endpoint.sql) adds a non-unique B-tree on `(tenant_id, endpoint)` for the history predicate. Hibernate validates the resulting schema at startup (`ddl-auto=validate`).
+
+## Rate limiting and Redis failures
+
+The default limit is 100 admitted requests per 60 seconds for each tenant and raw request URI. Public and staff dashboard requests use the servlet connection address and the default threshold. Query parameters and HTTP methods share the URI's quota. Behind a reverse proxy or NAT, clients can share one address and quota. The app does not read forwarded-address headers for rate limiting.
+
+Configure the default threshold, shared window, and optional exact tenant overrides at startup. List values preserve punctuation and case. Use Unicode escapes in a `.properties` file or literal Unicode in YAML. For example, this override applies to the signed tenant ID `Team:é`.
+
+```properties
+velocache.rate-limit.default-limit=100
+velocache.rate-limit.window=60s
+velocache.rate-limit.tenant-overrides[0].tenant=Team:\u00E9
+velocache.rate-limit.tenant-overrides[0].limit=150
+```
+
+Unknown tenants and all IP identities use the default. Thresholds must be positive integers. Windows must be positive whole milliseconds within the safe range for the doubled idle TTL. Blank or duplicate tenant IDs and invalid values prevent startup. Keep the effective policy identical across instances.
+
+The limiter uses one Redis sorted set per key in `velocache:ratelimit-v2:<kind>:<identity-hex>:<uri-hex>`. The kind is `tenant` or `ip` and both hex fields encode the exact UTF-8 bytes. A Redis Lua script uses the primary's `TIME`, prunes scores at or before the cutoff, and adds a UUID member on admission. Admitted requests refresh the key's idle TTL to twice the window. Rejections do not add members or refresh TTL. The window assumes a common Redis primary with a stable wall clock. Redis clock steps, failover, and lost or expired quota state can affect the effective allowance.
+
+| Condition | Response |
+|---|---|
+| Redis confirms quota exhaustion | `429` with `Retry-After` and `retryAfterSeconds` set to the configured window rounded up to whole seconds. |
+| Limiter unavailable on authenticated requests, staff routes, or public reads | Admission continues. Staff routes still require the ops key. |
+| Limiter unavailable on public `POST /api/public/simulate` or `POST /api/public/kill-redis` | `503` before either action runs. Demo cooldown and queue responses still apply when the actions run. |
+| Redis traffic observation read fails on staff traffic series or staff/public forecast overlay | `503`. Independent public reads can continue. |
+
+An exception, null script result, or unexpected script result makes the limiter unavailable. Each process logs at most one limiter warning per minute and logs the first valid decision it observes after a warning. A valid decision describes one check and cannot establish that every client has recovered.
+
+A client timeout can occur after Redis has executed the script. Requests admitted during unavailability are never reconciled and may have consumed quota if Redis committed their checks. The limiter resumes using the available state after recovery. Missing keys start with a full allowance. Traffic observation and cache-aside retain their existing fallback behavior.
+
+Coordinate rollout across app instances. The v2 namespace produces a one-time quota reset. Legacy keys expire under their existing TTLs without migration or deletion. Mixed versions enforce independent quotas. Rollback resumes surviving legacy quota state or starts with a full legacy allowance if it expired. Changing the configured window cannot recover previously pruned entries.
 
 ## Forecasting and identity
 
@@ -160,7 +190,7 @@ For local simulator use only, set `VELOCACHE_DEV_TOKEN_SECRET` in `.env` and ena
 ## Security notes
 
 - The staff routes (`/api/dashboard/**`) need the `X-Ops-Key` header, compared in constant time. If no key is configured, every request is rejected.
-- The public routes (`/api/public/**`) are read-only except two rate-limited demo actions, and only work for an allow-list of demo tenants. Any other tenant gets a 404.
+- The public routes (`/api/public/**`) include two rate-limited demo actions. Public routes that accept a tenant enforce a demo allow-list and return `404` for other tenants when the controller is reached.
 - CORS allows one origin (`velocache.cors.allowed-origin`, default `http://localhost:5173`).
 - `POST /api/dev/token` only exists with the `dev` profile.
 - Secrets live in `.env` or the gitignored `application.properties`, never in the repo.
@@ -169,5 +199,5 @@ For local simulator use only, set `VELOCACHE_DEV_TOKEN_SECRET` in `.env` and ena
 
 - Single-flight coordination applies within one JVM. Warming can overlap an origin load. Metrics reset on restart.
 - Forecasts omit empty minutes. Polling delays and partially populated buckets can affect predictions.
-- Redis stores one entry per tracked request. Cache and rate-limit keys still use raw colon delimiters. Identifier boundaries and resource limits need further review.
+- Redis stores one entry per tracked request. Cache keys still use raw colon delimiters. Cache identifier boundaries and resource limits need further review.
 - The origin and demo traffic are simulated. Public deployment remains pending.
