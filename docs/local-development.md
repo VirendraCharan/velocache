@@ -97,12 +97,12 @@ Both authenticated requests should return `200` with the same tenant-specific re
 ## Develop components directly
 
 - **Java.** Use JDK 21, local PostgreSQL 17 with `velocache_db` owned by `velocache`, and Redis. Copy `src/main/resources/application.properties.example` to ignored `application.properties` in the same directory. Supply `POSTGRES_PASSWORD`, `VELOCACHE_JWT_SECRET` and, for staff access, `VELOCACHE_OPS_KEY` to the Java process. Launch the app from the repository root. The Compose build packages the example properties and injects runtime overrides.
-- **Forecaster.** Use Python 3.11 in an isolated environment. Install dependencies with `python -m pip install -r forecaster/requirements.txt` and start `python forecaster/run_forecaster_loop.py` from the repository root. For simulator tools install `requests` in the same environment.
+- **Forecaster.** Use Python 3.11 in an isolated environment. Install the simulator and forecaster dependencies with `python -m pip install -r simulator/requirements.txt -r forecaster/requirements.txt`. Start `python forecaster/run_forecaster_loop.py` from the repository root.
 - **Dashboard.** Use Node 22 and run `npm ci`, then `npm run dev` in `dashboard/`. Stop the packaged dashboard first if it occupies port 5173. The frontend calls the API URL directly. See the [dashboard guide](../dashboard/README.md) for `VITE_API_BASE` and browser origins.
 
 ## Run tests
 
-Java integration tests require Docker and provision disposable PostgreSQL and Redis Testcontainers. Run from the repository root.
+Java integration tests require Docker and provision disposable PostgreSQL and Redis Testcontainers. On Unix, install `unzip` before running the Maven Wrapper so it downloads the ZIP selected by the configured SHA-256 checksum. Run from the repository root.
 
 ```powershell
 .\mvnw.cmd clean test

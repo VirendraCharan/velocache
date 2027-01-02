@@ -104,3 +104,7 @@ November 2026 measurements used a simulated 200 ms origin on one laptop. These p
 No HTTP 429 responses, transport errors or other `/api/data` status errors occurred across the three configurations. The cache-disabled run had no cache hits. The cache-aside and predictive-warming runs had nearly identical cache-hit ratios.
 
 Across the three predictive-warming runs, 5 warming events were observed. Each repetition ran for 900 seconds with a simulated 200 ms origin. The workload and sample size support a descriptive comparison on that laptop.
+
+## v1.0.0 dependency risk acceptance
+
+The project owner accepted retaining JJWT 0.12.6 for v1.0.0. [CVE-2026-142242](https://osv.dev/vulnerability/GHSA-j78m-9g88-c867) affects compressed encrypted JWT processing. VeloCache uses signed HMAC JWTs and has no JWE decryption configuration. A bounded regression test confirmed that the protected route rejects an ordinary encrypted token with HTTP 401. The dependency advisory remains open. Review it before enabling JWE and re-evaluate when a fixed release is available.

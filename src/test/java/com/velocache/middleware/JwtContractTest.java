@@ -171,6 +171,14 @@ class JwtContractTest {
     }
 
     @Test
+    void encryptedTokenIsRejectedBeforeProtectedWork() throws Exception {
+        var encryptionKey = Jwts.ENC.A256GCM.key().build();
+        String token = Jwts.builder().subject("fixture").encryptWith(encryptionKey, Jwts.ENC.A256GCM).compact();
+
+        rejected(token, 401);
+    }
+
+    @Test
     void validCredentialsWithoutExactUserRoleReturn403() throws Exception {
         rejected(jwt.generateToken("subject", TENANT, List.of()), 403);
         rejected(jwt.generateToken("subject", TENANT, List.of("ADMIN", "user")), 403);

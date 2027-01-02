@@ -92,3 +92,7 @@ Open the [local dashboard](http://localhost:5173). Check [application liveness](
 ## Development attribution
 
 I built VeloCache as a student engineering project with AI assistance in implementation, testing, debugging and documentation.
+
+## License
+
+Project-owned VeloCache material is licensed under the [MIT License](LICENSE). Third-party components retain their respective terms. See [Third-party notices](THIRD_PARTY_NOTICES.md) for the Maven Wrapper and the source-only release scope.
