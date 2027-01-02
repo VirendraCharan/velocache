@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="620" viewBox="0 0 960 620" role="img" aria-labelledby="chart-title chart-description">
+  <title id="chart-title">Phase 4 historical burst-entry latency and origin calls</title>
+  <desc id="chart-description">Three paired rounds. Cache-aside then predictive warming: burst-entry P99 in milliseconds 14.276 and 13.297; 215.902 and 15.827; 215.156 and 14.414. Total origin calls 21 and 26; 22 and 26; 23 and 28. Each run had 90 burst-entry observations. Historical synthetic workload on one laptop.</desc>
+  <rect x="0.5" y="0.5" width="959" height="619" rx="17" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <g font-family="Segoe UI, Arial, sans-serif" fill="#122139">
+    <text x="34" y="52" font-size="34" font-weight="700">Burst-entry latency and origin calls</text>
+    <text x="35" y="81" font-size="17" fill="#40536a">30 December 2026 - Phase 4 historical benchmark - Revision 6a1e5a3c - Protocol 2</text>
+    <rect x="35" y="104" width="16" height="16" rx="2" fill="#28568c"/>
+    <text x="60" y="118" font-size="16">Cache-aside</text>
+    <rect x="185" y="104" width="16" height="16" rx="2" fill="#086b61"/>
+    <text x="210" y="118" font-size="16">Predictive warming</text>
+    <g>
+      <rect x="32" y="142" width="438" height="316" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+      <text x="51" y="175" font-size="22" font-weight="700">A - Burst-entry P99 latency</text>
+      <text x="51" y="201" font-size="16" fill="#40536a">Milliseconds per run</text>
+      <line x1="124.000" x2="124.000" y1="236" y2="431" stroke="#65778a"/>
+      <text x="124.000" y="227" text-anchor="middle" font-size="14" fill="#40536a">0</text>
+      <line x1="182.800" x2="182.800" y1="236" y2="431" stroke="#dce4ec"/>
+      <text x="182.800" y="227" text-anchor="middle" font-size="14" fill="#40536a">50</text>
+      <line x1="241.600" x2="241.600" y1="236" y2="431" stroke="#dce4ec"/>
+      <text x="241.600" y="227" text-anchor="middle" font-size="14" fill="#40536a">100</text>
+      <line x1="300.400" x2="300.400" y1="236" y2="431" stroke="#dce4ec"/>
+      <text x="300.400" y="227" text-anchor="middle" font-size="14" fill="#40536a">150</text>
+      <line x1="359.200" x2="359.200" y1="236" y2="431" stroke="#dce4ec"/>
+      <text x="359.200" y="227" text-anchor="middle" font-size="14" fill="#40536a">200</text>
+      <line x1="418.000" x2="418.000" y1="236" y2="431" stroke="#dce4ec"/>
+      <text x="418.000" y="227" text-anchor="middle" font-size="14" fill="#40536a">250</text>
+      <text x="51" y="272" font-size="15" font-weight="600">Round 1</text>
+      <rect x="124" y="247" width="16.789" height="16" rx="2" fill="#28568c"/>
+      <text x="147.789" y="260" font-size="15" font-weight="600">14.276</text>
+      <rect x="124" y="270" width="15.637" height="16" rx="2" fill="#086b61"/>
+      <text x="146.637" y="283" font-size="15" font-weight="600">13.297</text>
+      <text x="51" y="337" font-size="15" font-weight="600">Round 2</text>
+      <rect x="124" y="312" width="253.901" height="16" rx="2" fill="#28568c"/>
+      <text x="384.901" y="325" font-size="15" font-weight="600">215.902</text>
+      <rect x="124" y="335" width="18.613" height="16" rx="2" fill="#086b61"/>
+      <text x="149.613" y="348" font-size="15" font-weight="600">15.827</text>
+      <text x="51" y="402" font-size="15" font-weight="600">Round 3</text>
+      <rect x="124" y="377" width="253.024" height="16" rx="2" fill="#28568c"/>
+      <text x="384.024" y="390" font-size="15" font-weight="600">215.156</text>
+      <rect x="124" y="400" width="16.951" height="16" rx="2" fill="#086b61"/>
+      <text x="147.951" y="413" font-size="15" font-weight="600">14.414</text>
+    </g>
+    <g>
+      <rect x="490" y="142" width="438" height="316" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+      <text x="509" y="175" font-size="22" font-weight="700">B - Total origin calls</text>
+      <text x="509" y="201" font-size="16" fill="#40536a">Calls per measured run, including proactive fetches</text>
+      <line x1="582.000" x2="582.000" y1="236" y2="431" stroke="#65778a"/>
+      <text x="582.000" y="227" text-anchor="middle" font-size="14" fill="#40536a">0</text>
+      <line x1="631.000" x2="631.000" y1="236" y2="431" stroke="#dce4ec"/>
+      <text x="631.000" y="227" text-anchor="middle" font-size="14" fill="#40536a">5</text>
+      <line x1="680.000" x2="680.000" y1="236" y2="431" stroke="#dce4ec"/>
+      <text x="680.000" y="227" text-anchor="middle" font-size="14" fill="#40536a">10</text>
+      <line x1="729.000" x2="729.000" y1="236" y2="431" stroke="#dce4ec"/>
+      <text x="729.000" y="227" text-anchor="middle" font-size="14" fill="#40536a">15</text>
+      <line x1="778.000" x2="778.000" y1="236" y2="431" stroke="#dce4ec"/>
+      <text x="778.000" y="227" text-anchor="middle" font-size="14" fill="#40536a">20</text>
+      <line x1="827.000" x2="827.000" y1="236" y2="431" stroke="#dce4ec"/>
+      <text x="827.000" y="227" text-anchor="middle" font-size="14" fill="#40536a">25</text>
+      <line x1="876.000" x2="876.000" y1="236" y2="431" stroke="#dce4ec"/>
+      <text x="876.000" y="227" text-anchor="middle" font-size="14" fill="#40536a">30</text>
+      <text x="509" y="272" font-size="15" font-weight="600">Round 1</text>
+      <rect x="582" y="247" width="205.800" height="16" rx="2" fill="#28568c"/>
+      <text x="794.800" y="260" font-size="15" font-weight="600">21</text>
+      <rect x="582" y="270" width="254.800" height="16" rx="2" fill="#086b61"/>
+      <text x="843.800" y="283" font-size="15" font-weight="600">26</text>
+      <text x="509" y="337" font-size="15" font-weight="600">Round 2</text>
+      <rect x="582" y="312" width="215.600" height="16" rx="2" fill="#28568c"/>
+      <text x="804.600" y="325" font-size="15" font-weight="600">22</text>
+      <rect x="582" y="335" width="254.800" height="16" rx="2" fill="#086b61"/>
+      <text x="843.800" y="348" font-size="15" font-weight="600">26</text>
+      <text x="509" y="402" font-size="15" font-weight="600">Round 3</text>
+      <rect x="582" y="377" width="225.400" height="16" rx="2" fill="#28568c"/>
+      <text x="814.400" y="390" font-size="15" font-weight="600">23</text>
+      <rect x="582" y="400" width="274.400" height="16" rx="2" fill="#086b61"/>
+      <text x="863.400" y="413" font-size="15" font-weight="600">28</text>
+    </g>
+    <g>
+      <rect x="32" y="475" width="284" height="70" rx="10" fill="#e2eaf3"/>
+      <text x="48" y="505" font-size="25" font-weight="700">93.3%</text>
+      <text x="48" y="529" font-size="16" fill="#263d55">reduction between P99 medians</text>
+    </g>
+    <g>
+      <rect x="338" y="475" width="284" height="70" rx="10" fill="#e2eaf3"/>
+      <text x="354" y="505" font-size="25" font-weight="700">92.7%</text>
+      <text x="354" y="529" font-size="16" fill="#263d55">median paired P99 reduction</text>
+    </g>
+    <g>
+      <rect x="644" y="475" width="284" height="70" rx="10" fill="#e2eaf3"/>
+      <text x="660" y="505" font-size="25" font-weight="700">21.7%</text>
+      <text x="660" y="529" font-size="16" fill="#263d55">median paired origin-call increase</text>
+    </g>
+    <text x="34" y="575" font-size="15" fill="#40536a">90 burst-entry observations per run. Nearest-rank P99 is the slowest observation.</text>
+    <text x="34" y="598" font-size="15" fill="#40536a">Single laptop - Three synthetic tenants - Simulated 200 ms origin</text>
+  </g>
+</svg>
